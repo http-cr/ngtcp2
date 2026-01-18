@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+# Cancel in-progress runs when a new commit is pushed
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Crystal
+      uses: crystal-lang/install-crystal@v1
+      with:
+        crystal: latest
+
+    - name: Install build dependencies (macOS)
+      if: runner.os == 'macOS'
+      run: brew install cmake openssl@3 libngtcp2
+
+    - name: Install dependencies
+      run: shards install
+
+    - name: Build ngtcp2 static libraries
+      run: ./scripts/build-ngtcp2.sh
+
+    - name: Run specs (macOS)
+      if: runner.os == 'macOS'
+      run: |
+        export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:$PKG_CONFIG_PATH"
+        crystal spec -v
+
+    - name: Run specs (Linux)
+      if: runner.os == 'Linux'
+      run: crystal spec -v
+
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Crystal
+      uses: crystal-lang/install-crystal@v1
+      with:
+        crystal: 1.19.0
+
+    - name: Check formatting
+      run: crystal tool format --check
+
+    - name: Run Ameba
+      uses: docker://ghcr.io/crystal-ameba/ameba

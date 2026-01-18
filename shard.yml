@@ -1,0 +1,20 @@
+name: ngtcp2
+version: 0.1.0
+
+description: |
+  Crystal bindings for ngtcp2 - a pure QUIC protocol implementation in C.
+  Provides high-level Crystal-friendly wrappers around libngtcp2 and libngtcp2_crypto_ossl
+  for building QUIC clients and servers.
+
+authors:
+  - Stephen Belanger <admin@stephenbelanger.com>
+
+crystal: '>= 1.18.2'
+
+license: MIT
+
+scripts:
+  postinstall: ./scripts/build-ngtcp2.sh
+
+libraries:
+  ssl: "*"
