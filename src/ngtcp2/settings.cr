@@ -269,7 +269,13 @@ module Ngtcp2
     # ```
     # settings.token(token_bytes, LibNgtcp2::TokenType::NEW_TOKEN)
     # ```
+    @token_buf : Bytes? = nil
+    @preferred_versions_buf : Array(UInt32)? = nil
+    @available_versions_buf : Array(UInt32)? = nil
+    @pmtud_probes_buf : Array(UInt16)? = nil
+
     def token(token : Bytes, token_type : LibNgtcp2::TokenType) : self
+      @token_buf = token
       @settings.token = token.to_unsafe
       @settings.tokenlen = LibC::SizeT.new(token.size)
       @settings.token_type = token_type
@@ -306,6 +312,7 @@ module Ngtcp2
     # ])
     # ```
     def preferred_versions(versions : Array(UInt32)) : self
+      @preferred_versions_buf = versions
       @settings.preferred_versions = versions.to_unsafe
       @settings.preferred_versionslen = LibC::SizeT.new(versions.size)
       self
@@ -322,6 +329,7 @@ module Ngtcp2
     # ])
     # ```
     def available_versions(versions : Array(UInt32)) : self
+      @available_versions_buf = versions
       @settings.available_versions = versions.to_unsafe
       @settings.available_versionslen = LibC::SizeT.new(versions.size)
       self
@@ -335,6 +343,7 @@ module Ngtcp2
     # settings.pmtud_probes([1200_u16, 1400_u16, 1500_u16])
     # ```
     def pmtud_probes(probes : Array(UInt16)) : self
+      @pmtud_probes_buf = probes
       @settings.pmtud_probes = probes.to_unsafe
       @settings.pmtud_probeslen = LibC::SizeT.new(probes.size)
       self

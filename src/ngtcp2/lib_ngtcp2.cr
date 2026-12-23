@@ -435,6 +435,7 @@ module Ngtcp2
 
     struct PktInfo
       ecn : UInt8
+      _pad : UInt8[7] # NGTCP2_ALIGN(8)
     end
 
     struct PktStatelessReset
