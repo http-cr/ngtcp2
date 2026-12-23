@@ -209,6 +209,7 @@ module Ngtcp2
       @conn_info.pkt_discarded
     end
 
+    # :nodoc:
     # Returns the raw `LibNgtcp2::ConnInfo*` pointer for FFI integration.
     #
     # This is used internally to pass connection info to ngtcp2 C functions.

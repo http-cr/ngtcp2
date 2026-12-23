@@ -23,7 +23,7 @@ module Ngtcp2
   # ssl.session = restored
   # ```
   class SSLSession
-    # Logger for `Ngtcp2::SSLSession` events.
+    # :nodoc:
     Log = ::Log.for(self)
 
     @handle : Void*
@@ -92,6 +92,7 @@ module Ngtcp2
       SSLSession.new(@handle)
     end
 
+    # :nodoc:
     # Returns the underlying `SSL_SESSION*` pointer for FFI calls.
     #
     # ```
@@ -123,6 +124,7 @@ module Ngtcp2
       @freed = true
     end
 
+    # :nodoc:
     # Releases the underlying OpenSSL `SSL_SESSION` on garbage collection.
     #
     # ```

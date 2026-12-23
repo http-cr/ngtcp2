@@ -56,6 +56,7 @@ module Ngtcp2
       new(Random::Secure.random_bytes(length))
     end
 
+    # :nodoc:
     # Create a ConnectionID from a raw CID pointer (for callbacks)
     #
     # This copies the CID value from the pointer into a new ConnectionID instance.
@@ -160,6 +161,7 @@ module Ngtcp2
       to_bytes.hash(hasher)
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::CID` struct for FFI integration.
     #
     # This allows `ConnectionID` to be passed directly to ngtcp2 functions.

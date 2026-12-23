@@ -212,6 +212,7 @@ module Ngtcp2
 
   @@ossl_initialized = false
 
+  # :nodoc:
   # Initializes the OpenSSL QUIC crypto backend once per process.
   #
   # Calling this method multiple times is safe; subsequent calls are no-ops.

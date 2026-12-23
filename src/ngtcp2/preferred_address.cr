@@ -125,6 +125,7 @@ module Ngtcp2
       raise ArgumentError.new("Stateless reset token must be 16 bytes") unless @stateless_reset_token.size == 16
     end
 
+    # :nodoc:
     # Converts to the low-level `LibNgtcp2::PreferredAddr` structure.
     #
     # This is used internally when setting transport parameters.

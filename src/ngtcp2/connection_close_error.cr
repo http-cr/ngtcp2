@@ -170,6 +170,7 @@ module Ngtcp2
       self
     end
 
+    # :nodoc:
     # Returns the raw `LibNgtcp2::CcErr*` pointer for FFI integration.
     #
     # ```

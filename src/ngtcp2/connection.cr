@@ -18,7 +18,7 @@ module Ngtcp2
   # )
   # ```
   class Connection
-    # Logger for `Ngtcp2::Connection` events.
+    # :nodoc:
     Log = ::Log.for(self)
 
     private enum Mode
@@ -77,6 +77,7 @@ module Ngtcp2
       Log.info { "Created #{mode.to_s.downcase} connection (dcid=#{dcid}, scid=#{scid})" }
     end
 
+    # :nodoc:
     # Wraps a raw `ngtcp2_conn*` handle in a non-owning `Connection` instance.
     #
     # Used internally by callback dispatchers. Use `.client_new` or `.server_new`
@@ -160,6 +161,7 @@ module Ngtcp2
       @handle = Pointer(LibNgtcp2::Conn).null
     end
 
+    # :nodoc:
     # Releases the underlying `ngtcp2_conn` on garbage collection if `destroy` was not called.
     #
     # ```

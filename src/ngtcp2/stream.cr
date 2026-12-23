@@ -23,7 +23,7 @@ module Ngtcp2
   # stream.shutdown
   # ```
   class Stream
-    # Logger for `Ngtcp2::Stream` events.
+    # :nodoc:
     Log = ::Log.for(self)
 
     # Directionality of a QUIC stream when opening a new stream.
@@ -237,6 +237,7 @@ module Ngtcp2
       LibNgtcp2.ngtcp2_conn_get_stream_user_data(@connection.to_unsafe, @stream_id)
     end
 
+    # :nodoc:
     # Returns the stream ID as an `Int64` for FFI integration.
     #
     # This allows `Stream` to be converted to `Int64` for use with lower-level APIs.

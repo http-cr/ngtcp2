@@ -67,6 +67,7 @@ module Ngtcp2
       LibSSLExt.SSL_get_ex_data(@handle, 0)
     end
 
+    # :nodoc:
     # Returns the native OpenSSL `SSL*` handle as a `Void*` pointer.
     #
     # ```

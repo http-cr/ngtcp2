@@ -103,6 +103,7 @@ module Ngtcp2
       pointerof(@storage).as(Pointer(LibNgtcp2::Path))
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::PathStorage` for FFI integration.
     #
     # This allows `PathStorage` to be passed directly to ngtcp2 functions.

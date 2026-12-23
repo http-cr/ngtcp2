@@ -33,7 +33,7 @@ module Ngtcp2
   # crypto_ctx = Ngtcp2::CryptoContext.server(ssl_ctx)
   # ```
   class CryptoContext
-    # Logger for `Ngtcp2::CryptoContext` events.
+    # :nodoc:
     Log = ::Log.for(self)
 
     @handle : Pointer(LibCryptoOssl::CryptoOsslCtx)
@@ -165,6 +165,7 @@ module Ngtcp2
       @handle.null?
     end
 
+    # :nodoc:
     # Releases native resources if the context is garbage collected before `destroy`.
     #
     # ```

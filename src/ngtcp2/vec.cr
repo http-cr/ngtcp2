@@ -45,6 +45,7 @@ module Ngtcp2
       @vec.base
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::Vec` struct for FFI integration.
     #
     # This allows `Vec` to be passed directly to ngtcp2 C functions.

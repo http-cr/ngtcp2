@@ -51,7 +51,7 @@ module Ngtcp2
   # ssl.destroy
   # ```
   class SSL
-    # Logger for `Ngtcp2::SSL` events.
+    # :nodoc:
     Log = ::Log.for(self)
 
     # Role of an `Ngtcp2::SSL` instance (client or server).
@@ -202,6 +202,7 @@ module Ngtcp2
       @handle
     end
 
+    # :nodoc:
     # Returns the underlying `SSL*` handle as a `Pointer(Void)` for FFI calls.
     #
     # ```
@@ -268,6 +269,7 @@ module Ngtcp2
       @destroyed = true
     end
 
+    # :nodoc:
     # Releases native resources on garbage collection if `destroy` was not called.
     #
     # ```

@@ -97,6 +97,7 @@ module Ngtcp2
     def initialize(@chosen_version : UInt32, @available_versions : Array(UInt32))
     end
 
+    # :nodoc:
     # Converts to the low-level `LibNgtcp2::VersionInfo` structure.
     #
     # This serializes the version list into the wire format (big-endian 32-bit

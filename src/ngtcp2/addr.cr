@@ -123,6 +123,7 @@ module Ngtcp2
       Socket::IPAddress.from(@addr.addr, @addr.addrlen)
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::Addr` struct for FFI calls.
     #
     # ```

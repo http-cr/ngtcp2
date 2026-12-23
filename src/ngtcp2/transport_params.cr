@@ -503,6 +503,7 @@ module Ngtcp2
       @params.version_info_present != 0
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::TransportParams` struct for FFI integration.
     #
     # ```

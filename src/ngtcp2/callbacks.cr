@@ -26,7 +26,7 @@ module Ngtcp2
   # The callbacks instance boxes itself as user_data, and closures can capture
   # surrounding scope for maximum flexibility.
   class Callbacks
-    # Logger for `Ngtcp2::Callbacks` dispatch events.
+    # :nodoc:
     Log = ::Log.for(self)
 
     # Endpoint role for configuring client- or server-specific crypto callbacks.
@@ -667,6 +667,7 @@ module Ngtcp2
       raise ArgumentError.new("recv_stream_data callback is required") unless @recv_stream_data
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::Callbacks` struct for FFI integration.
     #
     # ```

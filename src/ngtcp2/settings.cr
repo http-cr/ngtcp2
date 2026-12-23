@@ -415,6 +415,7 @@ module Ngtcp2
       self
     end
 
+    # :nodoc:
     # Returns a pointer to the underlying `LibNgtcp2::Settings` struct for FFI integration.
     #
     # ```

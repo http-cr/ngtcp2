@@ -101,6 +101,7 @@ module Ngtcp2
       ecn != LibNgtcp2::Ecn::NotEct
     end
 
+    # :nodoc:
     # Returns the raw packet info pointer for FFI integration.
     #
     # This is used internally to pass packet info to ngtcp2 C functions.
