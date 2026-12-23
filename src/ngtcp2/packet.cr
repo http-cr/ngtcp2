@@ -208,7 +208,7 @@ module Ngtcp2
         LibC::SizeT.new(rand.size)
       )
 
-      return nil if written < 0
+      return if written < 0
       written.to_i32
     end
 
@@ -252,7 +252,7 @@ module Ngtcp2
         LibC::SizeT.new(supported_versions.size)
       )
 
-      return nil if written < 0
+      return if written < 0
       written.to_i32
     end
 
@@ -284,7 +284,7 @@ module Ngtcp2
         LibC::SizeT.new(short_dcid_len)
       )
 
-      return nil if result != 0
+      return if result != 0
 
       # Copy the CID data to Crystal Bytes objects
       dcid = Bytes.new(vcid.dcidlen.to_i32)
@@ -320,15 +320,13 @@ module Ngtcp2
         LibC::SizeT.new(packet.size)
       )
 
-      return nil if consumed < 0
+      return if consumed < 0
 
       # Extract token if present
       token = if hd.tokenlen > 0 && !hd.token.null?
                 token_bytes = Bytes.new(hd.tokenlen.to_i32)
                 token_bytes.copy_from(hd.token, hd.tokenlen.to_i32)
                 token_bytes
-              else
-                nil
               end
 
       # Extract CID bytes from the struct
@@ -338,8 +336,6 @@ module Ngtcp2
       scid = if hd.scid.datalen > 0
                scid_bytes = Bytes.new(hd.scid.datalen.to_i) { |i| hd.scid.data[i] }
                ConnectionID.new(scid_bytes)
-             else
-               nil
              end
 
       header = Header.new(
@@ -383,7 +379,7 @@ module Ngtcp2
         LibC::SizeT.new(dcid_len)
       )
 
-      return nil if consumed < 0
+      return if consumed < 0
 
       # Extract CID bytes from the struct
       dcid_bytes = Bytes.new(hd.dcid.datalen.to_i) { |i| hd.dcid.data[i] }
@@ -392,8 +388,6 @@ module Ngtcp2
       scid = if hd.scid.datalen > 0
                scid_bytes = Bytes.new(hd.scid.datalen.to_i) { |i| hd.scid.data[i] }
                ConnectionID.new(scid_bytes)
-             else
-               nil
              end
 
       header = Header.new(

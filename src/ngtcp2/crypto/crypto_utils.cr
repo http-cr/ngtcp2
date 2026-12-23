@@ -482,7 +482,7 @@ module Ngtcp2
         LibC::SizeT.new(reason_bytes.size)
       )
 
-      return nil if written < 0
+      return if written < 0
       written.to_i32
     end
 
@@ -515,7 +515,7 @@ module Ngtcp2
         LibC::SizeT.new(token.size)
       )
 
-      return nil if written < 0
+      return if written < 0
       written.to_i32
     end
   end

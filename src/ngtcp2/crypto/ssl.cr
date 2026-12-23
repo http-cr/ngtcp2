@@ -221,7 +221,7 @@ module Ngtcp2
     # ```
     def session : SSLSession?
       handle = LibSSLExt.SSL_get1_session(@handle)
-      return nil if handle.null?
+      return if handle.null?
       SSLSession.new(handle)
     end
 

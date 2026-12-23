@@ -127,7 +127,7 @@ module Ngtcp2
     # dest.copy_from(source)
     # ```
     def copy_from(other : PathStorage) : self
-      LibNgtcp2.ngtcp2_path_copy(self.path, other.path)
+      LibNgtcp2.ngtcp2_path_copy(path, other.path)
       self
     end
 
@@ -140,7 +140,7 @@ module Ngtcp2
     # path1 == path2 # => true or false
     # ```
     def ==(other : PathStorage) : Bool
-      LibNgtcp2.ngtcp2_path_eq(self.path, other.path) != 0
+      LibNgtcp2.ngtcp2_path_eq(path, other.path) != 0
     end
 
     private def normalize_local_address(local : Socket::IPAddress, remote : Socket::IPAddress) : Socket::IPAddress

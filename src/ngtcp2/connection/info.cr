@@ -94,7 +94,7 @@ module Ngtcp2
         buffer.to_unsafe,
         LibC::SizeT.new(buffer.size)
       )
-      return nil if written < 0
+      return if written < 0
       buffer[0, written]
     end
 
@@ -135,7 +135,7 @@ module Ngtcp2
         buffer.to_unsafe,
         LibC::SizeT.new(buffer.size)
       )
-      return nil if written < 0
+      return if written < 0
       buffer[0, written]
     end
 

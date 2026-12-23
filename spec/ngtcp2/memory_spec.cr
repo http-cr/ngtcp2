@@ -121,7 +121,6 @@ describe Ngtcp2::Memory do
     it "returns default value on exception" do
       guarded = Ngtcp2::Memory.callback_guard(-1) do |_, _|
         raise "test error"
-        0
       end
 
       result = guarded.call(Pointer(Void).null, LibC::SizeT.new(0))

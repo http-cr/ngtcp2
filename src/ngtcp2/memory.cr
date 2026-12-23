@@ -10,7 +10,7 @@ module Ngtcp2
     end
 
     def self.unbox(type : T.class, pointer : Void*) : T? forall T
-      return nil if pointer.null?
+      return if pointer.null?
 
       Box(T).unbox(pointer)
     end

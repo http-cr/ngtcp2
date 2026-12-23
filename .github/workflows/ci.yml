@@ -80,7 +80,7 @@ jobs:
         mkdir -p "$INTEROP_DIR"
 
         # Build nghttp3 (required by ngtcp2 examples)
-        git clone --depth 1 --branch v1.15.0 https://github.com/ngtcp2/nghttp3.git "$INTEROP_DIR/nghttp3"
+        git clone --depth 1 --recursive --branch v1.15.0 https://github.com/ngtcp2/nghttp3.git "$INTEROP_DIR/nghttp3"
         cmake -S "$INTEROP_DIR/nghttp3" -B "$INTEROP_DIR/nghttp3/build" \
           -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR" \
           -DENABLE_LIB_ONLY=ON \
@@ -92,7 +92,7 @@ jobs:
         cmake --install "$INTEROP_DIR/nghttp3/build"
 
         # Build ngtcp2 v1.27.0 osslserver example
-        git clone --depth 1 --branch v1.27.0 https://github.com/ngtcp2/ngtcp2.git "$INTEROP_DIR/ngtcp2"
+        git clone --depth 1 --recursive --branch v1.27.0 https://github.com/ngtcp2/ngtcp2.git "$INTEROP_DIR/ngtcp2"
         CMAKE_OPTS=""
         if grep -q "OPENSSL_STATIC=true" "$PWD/ext/build-config"; then
           CMAKE_OPTS="-DOPENSSL_ROOT_DIR=${INSTALL_DIR} -DOPENSSL_USE_STATIC_LIBS=TRUE"

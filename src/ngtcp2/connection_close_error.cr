@@ -90,7 +90,7 @@ module Ngtcp2
     # ccerr.reason # => "goodbye"
     # ```
     def reason : String?
-      return nil if @ccerr.reason.null? || @ccerr.reasonlen == 0
+      return if @ccerr.reason.null? || @ccerr.reasonlen == 0
       String.new(@ccerr.reason, @ccerr.reasonlen)
     end
 

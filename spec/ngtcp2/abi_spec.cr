@@ -5,12 +5,12 @@ describe "Ngtcp2 C ABI validation against installed libngtcp2 headers" do
     cflags = `pkg-config --cflags libngtcp2 2>/dev/null`.strip
     next if cflags.empty?
 
-    c_src = <<-C
+    c_src = <<-'C'
       #include <stdio.h>
       #include <ngtcp2/ngtcp2.h>
       #include <ngtcp2/ngtcp2_crypto.h>
       int main(void) {
-        printf("%zu %zu %zu %zu %zu %zu %zu %zu %zu\\n",
+        printf("%zu %zu %zu %zu %zu %zu %zu %zu %zu\n",
           sizeof(ngtcp2_conn_info),
           sizeof(ngtcp2_settings),
           sizeof(ngtcp2_transport_params),
@@ -22,7 +22,7 @@ describe "Ngtcp2 C ABI validation against installed libngtcp2 headers" do
           sizeof(ngtcp2_crypto_conn_ref));
         return 0;
       }
-    C
+      C
 
     tmp_c = File.tempname("ngtcp2_abi", ".c")
     tmp_bin = File.tempname("ngtcp2_abi", "")

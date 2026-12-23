@@ -255,8 +255,6 @@ module Ngtcp2
                 Bytes.new(LibNgtcp2::NGTCP2_STATELESS_RESET_TOKENLEN) do |i|
                   cid_token.token[i]
                 end
-              else
-                nil
               end
 
       new(cid_token.seq, cid, path, token)

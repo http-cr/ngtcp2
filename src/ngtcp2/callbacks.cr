@@ -227,32 +227,32 @@ module Ngtcp2
     @role : Role
 
     # Proc storage with ALL parameters and sensible defaults
-    @handshake_completed : HandshakeCompletedProc = ->(conn : Connection) { }
-    @handshake_confirmed : HandshakeConfirmedProc = ->(conn : Connection) { }
+    @handshake_completed : HandshakeCompletedProc = ->(_conn : Connection) { }
+    @handshake_confirmed : HandshakeConfirmedProc = ->(_conn : Connection) { }
     @recv_stream_data : RecvStreamDataProc? # Required, no default
-    @stream_open : StreamOpenProc = ->(conn : Connection, stream_id : Int64) { }
-    @stream_close : StreamCloseProc = ->(conn : Connection, flags : UInt32, stream_id : Int64, app_error_code : UInt64, stream_user_data : Void*) { }
-    @stream_reset : StreamResetProc = ->(conn : Connection, stream_id : Int64, final_size : UInt64, stream_user_data : Void*, app_error_code : UInt64) { }
-    @stream_stop_sending : StreamStopSendingProc = ->(conn : Connection, stream_id : Int64, app_error_code : UInt64, stream_user_data : Void*) { }
-    @acked_stream_data : AckedStreamDataProc = ->(conn : Connection, stream_id : Int64, offset : UInt64, datalen : UInt64, stream_user_data : Void*) { }
-    @recv_datagram : RecvDatagramProc = ->(conn : Connection, flags : UInt32, data : Bytes) { }
-    @ack_datagram : AckDatagramProc = ->(conn : Connection, dgram_id : UInt64) { }
-    @lost_datagram : LostDatagramProc = ->(conn : Connection, dgram_id : UInt64) { }
-    @rand : RandProc = ->(dest : Bytes, ctx : Void*, usage : Int32) {
+    @stream_open : StreamOpenProc = ->(_conn : Connection, _stream_id : Int64) { }
+    @stream_close : StreamCloseProc = ->(_conn : Connection, _flags : UInt32, _stream_id : Int64, _app_error_code : UInt64, _stream_user_data : Void*) { }
+    @stream_reset : StreamResetProc = ->(_conn : Connection, _stream_id : Int64, _final_size : UInt64, _stream_user_data : Void*, _app_error_code : UInt64) { }
+    @stream_stop_sending : StreamStopSendingProc = ->(_conn : Connection, _stream_id : Int64, _app_error_code : UInt64, _stream_user_data : Void*) { }
+    @acked_stream_data : AckedStreamDataProc = ->(_conn : Connection, _stream_id : Int64, _offset : UInt64, _datalen : UInt64, _stream_user_data : Void*) { }
+    @recv_datagram : RecvDatagramProc = ->(_conn : Connection, _flags : UInt32, _data : Bytes) { }
+    @ack_datagram : AckDatagramProc = ->(_conn : Connection, _dgram_id : UInt64) { }
+    @lost_datagram : LostDatagramProc = ->(_conn : Connection, _dgram_id : UInt64) { }
+    @rand : RandProc = ->(dest : Bytes, _ctx : Void*, _usage : Int32) {
       Random::Secure.random_bytes(dest)
     }
-    @get_new_connection_id : GetNewConnectionIdProc = ->(conn : Connection, cid : ConnectionID, token : Bytes, cidlen : LibC::SizeT) {
+    @get_new_connection_id : GetNewConnectionIdProc = ->(_conn : Connection, cid : ConnectionID, token : Bytes, cidlen : LibC::SizeT) {
       Random::Secure.random_bytes(cid.data[0, cidlen.to_i])
       cid.datalen = cidlen
       Random::Secure.random_bytes(token[0, 16])
       0
     }
-    @remove_connection_id : RemoveConnectionIdProc = ->(conn : Connection, cid : ConnectionID) { }
-    @extend_max_local_streams_bidi : ExtendMaxStreamsProc = ->(conn : Connection, max_streams : UInt64) { }
-    @extend_max_local_streams_uni : ExtendMaxStreamsProc = ->(conn : Connection, max_streams : UInt64) { }
-    @extend_max_remote_streams_bidi : ExtendMaxStreamsProc = ->(conn : Connection, max_streams : UInt64) { }
-    @extend_max_remote_streams_uni : ExtendMaxStreamsProc = ->(conn : Connection, max_streams : UInt64) { }
-    @extend_max_stream_data : ExtendMaxStreamDataProc = ->(conn : Connection, stream_id : Int64, max_data : UInt64, stream_user_data : Void*) { }
+    @remove_connection_id : RemoveConnectionIdProc = ->(_conn : Connection, _cid : ConnectionID) { }
+    @extend_max_local_streams_bidi : ExtendMaxStreamsProc = ->(_conn : Connection, _max_streams : UInt64) { }
+    @extend_max_local_streams_uni : ExtendMaxStreamsProc = ->(_conn : Connection, _max_streams : UInt64) { }
+    @extend_max_remote_streams_bidi : ExtendMaxStreamsProc = ->(_conn : Connection, _max_streams : UInt64) { }
+    @extend_max_remote_streams_uni : ExtendMaxStreamsProc = ->(_conn : Connection, _max_streams : UInt64) { }
+    @extend_max_stream_data : ExtendMaxStreamDataProc = ->(_conn : Connection, _stream_id : Int64, _max_data : UInt64, _stream_user_data : Void*) { }
     @path_validation : PathValidationProc?                  # Optional
     @begin_path_validation : BeginPathValidationProc?       # Optional
     @dcid_status : DcidStatusProc?                          # Optional

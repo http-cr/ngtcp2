@@ -50,12 +50,12 @@ module Ngtcp2
     # end
     # ```
     def self.from_bytes(data : Bytes) : SSLSession?
-      return nil if data.empty?
+      return if data.empty?
 
       ptr = data.to_unsafe
       ptr_ref = pointerof(ptr)
       handle = LibSSLExt.d2i_SSL_SESSION(nil, ptr_ref, data.size.to_i64)
-      return nil if handle.null?
+      return if handle.null?
 
       Log.trace { "Deserialized SSLSession from #{data.size} bytes" }
       new(handle)

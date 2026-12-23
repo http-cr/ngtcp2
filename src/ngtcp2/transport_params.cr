@@ -530,7 +530,7 @@ module Ngtcp2
         LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION,
         pointerof(@params)
       )
-      return nil if written < 0
+      return if written < 0
       buffer[0, written]
     end
 
@@ -551,7 +551,7 @@ module Ngtcp2
         data.to_unsafe,
         LibC::SizeT.new(data.size)
       )
-      return nil if result != 0
+      return if result != 0
       params
     end
   end
