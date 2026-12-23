@@ -2,14 +2,27 @@ require "./preferred_address"
 require "./version_info"
 
 module Ngtcp2
-  # Crystal wrapper for ngtcp2_transport_params with builder pattern
+  # Crystal wrapper for `ngtcp2_transport_params` with a fluent builder pattern.
   #
-  # This wrapper provides a Crystal-friendly interface to QUIC transport parameters
-  # with sensible defaults and a builder pattern for configuration.
+  # Configures QUIC transport parameters negotiated during the TLS handshake,
+  # including idle timeout, stream concurrency limits, flow control windows,
+  # datagram support, preferred addresses, and version information.
+  #
+  # ```
+  # params = Ngtcp2::TransportParams.new
+  #   .max_idle_timeout(30.seconds)
+  #   .max_data(10_485_760_u64)
+  #   .max_streams_bidi(100_u64)
+  #   .max_streams_uni(100_u64)
+  # ```
   class TransportParams
     @params : LibNgtcp2::TransportParams
 
-    # Create a new TransportParams with ngtcp2 defaults
+    # Creates a new `TransportParams` initialized with ngtcp2 library defaults.
+    #
+    # ```
+    # params = Ngtcp2::TransportParams.new
+    # ```
     def initialize
       @params = LibNgtcp2::TransportParams.new
       LibNgtcp2.ngtcp2_transport_params_default_versioned(LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION, pointerof(@params))
@@ -25,7 +38,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum idle timeout
+    # Returns the configured maximum idle timeout as a `Time::Span`.
+    #
+    # ```
+    # params.max_idle_timeout
+    # ```
     def max_idle_timeout : Time::Span
       Time::Span.new(nanoseconds: @params.max_idle_timeout.to_i64)
     end
@@ -40,7 +57,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum bidirectional streams
+    # Returns the initial maximum number of peer-initiated bidirectional streams.
+    #
+    # ```
+    # params.max_streams_bidi
+    # ```
     def max_streams_bidi : UInt64
       @params.initial_max_streams_bidi
     end
@@ -55,7 +76,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum unidirectional streams
+    # Returns the initial maximum number of peer-initiated unidirectional streams.
+    #
+    # ```
+    # params.max_streams_uni
+    # ```
     def max_streams_uni : UInt64
       @params.initial_max_streams_uni
     end
@@ -70,7 +95,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum stream data for bidirectional streams (local)
+    # Returns the initial flow control window for locally-initiated bidirectional streams.
+    #
+    # ```
+    # params.max_stream_data_bidi_local
+    # ```
     def max_stream_data_bidi_local : UInt64
       @params.initial_max_stream_data_bidi_local
     end
@@ -85,7 +114,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum stream data for bidirectional streams (remote)
+    # Returns the initial flow control window for peer-initiated bidirectional streams.
+    #
+    # ```
+    # params.max_stream_data_bidi_remote
+    # ```
     def max_stream_data_bidi_remote : UInt64
       @params.initial_max_stream_data_bidi_remote
     end
@@ -100,7 +133,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum stream data for unidirectional streams
+    # Returns the initial flow control window for peer-initiated unidirectional streams.
+    #
+    # ```
+    # params.max_stream_data_uni
+    # ```
     def max_stream_data_uni : UInt64
       @params.initial_max_stream_data_uni
     end
@@ -115,7 +152,11 @@ module Ngtcp2
       self
     end
 
-    # Get the connection-wide maximum data
+    # Returns the initial connection-wide flow control limit in bytes.
+    #
+    # ```
+    # params.max_data
+    # ```
     def max_data : UInt64
       @params.initial_max_data
     end
@@ -130,7 +171,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum datagram frame size
+    # Returns the maximum accepted QUIC `DATAGRAM` frame size in bytes (`0` disables datagrams).
+    #
+    # ```
+    # params.max_datagram_frame_size
+    # ```
     def max_datagram_frame_size : UInt64
       @params.max_datagram_frame_size
     end
@@ -148,13 +193,21 @@ module Ngtcp2
       self
     end
 
-    # Clear the original destination connection ID
+    # Clears the `original_destination_connection_id` transport parameter.
+    #
+    # ```
+    # params.clear_original_dcid
+    # ```
     def clear_original_dcid : self
       @params.original_dcid_present = 0_u8
       self
     end
 
-    # Check if original DCID is present
+    # Returns `true` if `original_destination_connection_id` is present.
+    #
+    # ```
+    # params.original_dcid_present?
+    # ```
     def original_dcid_present? : Bool
       @params.original_dcid_present != 0
     end
@@ -169,7 +222,11 @@ module Ngtcp2
       self
     end
 
-    # Check if QUIC bit greasing is enabled
+    # Returns `true` if the `grease_quic_bit` transport parameter is enabled.
+    #
+    # ```
+    # params.grease_quic_bit?
+    # ```
     def grease_quic_bit? : Bool
       @params.grease_quic_bit != 0
     end
@@ -184,7 +241,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum UDP payload size
+    # Returns the maximum UDP payload size in bytes accepted by this endpoint.
+    #
+    # ```
+    # params.max_udp_payload_size
+    # ```
     def max_udp_payload_size : UInt64
       @params.max_udp_payload_size
     end
@@ -199,7 +260,11 @@ module Ngtcp2
       self
     end
 
-    # Get the active connection ID limit
+    # Returns the maximum number of active connection IDs this endpoint will store.
+    #
+    # ```
+    # params.active_connection_id_limit
+    # ```
     def active_connection_id_limit : UInt64
       @params.active_connection_id_limit
     end
@@ -214,7 +279,11 @@ module Ngtcp2
       self
     end
 
-    # Get the ACK delay exponent
+    # Returns the exponent used to decode ACK delay values in `ACK` frames.
+    #
+    # ```
+    # params.ack_delay_exponent
+    # ```
     def ack_delay_exponent : UInt64
       @params.ack_delay_exponent
     end
@@ -229,7 +298,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum ACK delay
+    # Returns the maximum amount of time this endpoint will delay sending ACKs.
+    #
+    # ```
+    # params.max_ack_delay
+    # ```
     def max_ack_delay : Time::Span
       Time::Span.new(nanoseconds: @params.max_ack_delay.to_i64)
     end
@@ -244,7 +317,11 @@ module Ngtcp2
       self
     end
 
-    # Check if active migration is disabled
+    # Returns `true` if active connection migration is disabled.
+    #
+    # ```
+    # params.disable_active_migration?
+    # ```
     def disable_active_migration? : Bool
       @params.disable_active_migration != 0
     end
@@ -262,13 +339,21 @@ module Ngtcp2
       self
     end
 
-    # Clear the initial source connection ID
+    # Clears the `initial_source_connection_id` transport parameter.
+    #
+    # ```
+    # params.clear_initial_scid
+    # ```
     def clear_initial_scid : self
       @params.initial_scid_present = 0_u8
       self
     end
 
-    # Check if initial SCID is present
+    # Returns `true` if `initial_source_connection_id` is present.
+    #
+    # ```
+    # params.initial_scid_present?
+    # ```
     def initial_scid_present? : Bool
       @params.initial_scid_present != 0
     end
@@ -286,13 +371,21 @@ module Ngtcp2
       self
     end
 
-    # Clear the retry source connection ID
+    # Clears the `retry_source_connection_id` transport parameter.
+    #
+    # ```
+    # params.clear_retry_scid
+    # ```
     def clear_retry_scid : self
       @params.retry_scid_present = 0_u8
       self
     end
 
-    # Check if retry SCID is present
+    # Returns `true` if `retry_source_connection_id` is present.
+    #
+    # ```
+    # params.retry_scid_present?
+    # ```
     def retry_scid_present? : Bool
       @params.retry_scid_present != 0
     end
@@ -309,13 +402,21 @@ module Ngtcp2
       self
     end
 
-    # Clear the stateless reset token
+    # Clears the `stateless_reset_token` transport parameter.
+    #
+    # ```
+    # params.clear_stateless_reset_token
+    # ```
     def clear_stateless_reset_token : self
       @params.stateless_reset_token_present = 0_u8
       self
     end
 
-    # Check if stateless reset token is present
+    # Returns `true` if a `stateless_reset_token` is present.
+    #
+    # ```
+    # params.stateless_reset_token_present?
+    # ```
     def stateless_reset_token_present? : Bool
       @params.stateless_reset_token_present != 0
     end
@@ -344,13 +445,21 @@ module Ngtcp2
       self
     end
 
-    # Clear the preferred address
+    # Clears the `preferred_address` transport parameter.
+    #
+    # ```
+    # params.clear_preferred_addr
+    # ```
     def clear_preferred_addr : self
       @params.preferred_addr_present = 0_u8
       self
     end
 
-    # Check if preferred address is present
+    # Returns `true` if a `preferred_address` is present.
+    #
+    # ```
+    # params.preferred_addr_present?
+    # ```
     def preferred_addr_present? : Bool
       @params.preferred_addr_present != 0
     end
@@ -375,20 +484,30 @@ module Ngtcp2
       self
     end
 
-    # Clear version information
+    # Clears the `version_information` transport parameter.
+    #
+    # ```
+    # params.clear_version_info
+    # ```
     def clear_version_info : self
       @params.version_info_present = 0_u8
       self
     end
 
-    # Check if version information is present
+    # Returns `true` if `version_information` is present.
+    #
+    # ```
+    # params.version_info_present?
+    # ```
     def version_info_present? : Bool
       @params.version_info_present != 0
     end
 
-    # Returns pointer for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::TransportParams` struct for FFI integration.
     #
-    # This allows TransportParams to be passed directly to ngtcp2 functions.
+    # ```
+    # raw_ptr = params.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::TransportParams)
       pointerof(@params)
     end

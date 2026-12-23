@@ -2,22 +2,34 @@ module Ngtcp2
   class Connection
     # Connection Info
 
-    # Get connection statistics
+    # Returns a `ConnectionInfo` snapshot of RTT, congestion control, and packet statistics.
+    #
+    # ```
+    # info = connection.connection_info
+    # puts "Smoothed RTT: #{info.smoothed_rtt}, cwnd: #{info.cwnd}"
+    # ```
     def connection_info : ConnectionInfo
       info = ConnectionInfo.new
       LibNgtcp2.ngtcp2_conn_get_conn_info_versioned(@handle, LibNgtcp2::NGTCP2_CONN_INFO_VERSION, info.to_unsafe)
       info
     end
 
-    # Get the negotiated QUIC version
+    # Returns the negotiated QUIC version, or `0` if version negotiation has not completed yet.
     #
-    # Returns 0 if version negotiation hasn't completed yet.
-    # This can be used to check if the connection is ready to send packets.
+    # ```
+    # version = connection.negotiated_version
+    # puts "Negotiated QUIC version: 0x#{version.to_s(16)}"
+    # ```
     def negotiated_version : UInt32
       LibNgtcp2.ngtcp2_conn_get_negotiated_version(@handle)
     end
 
-    # Get client chosen version
+    # Returns the QUIC version initially chosen by the client.
+    #
+    # ```
+    # version = connection.client_chosen_version
+    # puts "Client chosen version: 0x#{version.to_s(16)}"
+    # ```
     def client_chosen_version : UInt32
       LibNgtcp2.ngtcp2_conn_get_client_chosen_version(@handle)
     end
@@ -169,12 +181,20 @@ module Ngtcp2
 
     # TLS Integration
 
-    # Set the TLS native handle for this connection
+    # Sets the native TLS handle (e.g. `CryptoContext#to_unsafe`) associated with this connection.
+    #
+    # ```
+    # connection.tls_native_handle = crypto_ctx.to_unsafe
+    # ```
     def tls_native_handle=(handle : Pointer(Void))
       LibNgtcp2.ngtcp2_conn_set_tls_native_handle(@handle, handle)
     end
 
-    # Get the TLS native handle for this connection
+    # Returns the native TLS handle previously configured with `tls_native_handle=`.
+    #
+    # ```
+    # handle = connection.tls_native_handle
+    # ```
     def tls_native_handle : Pointer(Void)
       LibNgtcp2.ngtcp2_conn_get_tls_native_handle(@handle)
     end

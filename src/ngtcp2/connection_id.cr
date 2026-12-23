@@ -1,11 +1,17 @@
 module Ngtcp2
-  # Crystal wrapper for ngtcp2_cid providing safe initialization and comparison
+  # Crystal wrapper for `ngtcp2_cid` providing safe initialization and comparison.
   #
   # This wrapper provides a Crystal-friendly interface to ngtcp2 Connection IDs (CIDs)
   # while maintaining seamless FFI integration via `to_unsafe`.
+  #
+  # ```
+  # cid = Ngtcp2::ConnectionID.random(8)
+  # puts cid.to_hex
+  # ```
   class ConnectionID
     include Comparable(ConnectionID)
 
+    # Maximum length of a QUIC v1 Connection ID in bytes (20 bytes per RFC 9000).
     MAX_LENGTH = 20
 
     @cid : LibNgtcp2::CID
@@ -70,7 +76,12 @@ module Ngtcp2
       @cid = ptr.value
     end
 
-    # Returns the length of the CID in bytes
+    # Returns the length of the CID in bytes.
+    #
+    # ```
+    # cid = Ngtcp2::ConnectionID.random(8)
+    # cid.size # => 8
+    # ```
     def size : Int32
       @cid.datalen.to_i
     end
@@ -98,7 +109,12 @@ module Ngtcp2
       @cid.datalen = len
     end
 
-    # Returns a copy of the CID bytes
+    # Returns a copy of the CID bytes.
+    #
+    # ```
+    # cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02])
+    # cid.to_bytes # => Bytes[1, 2]
+    # ```
     def to_bytes : Bytes
       Bytes.new(size) { |i| @cid.data[i] }
     end
@@ -113,54 +129,124 @@ module Ngtcp2
       to_bytes.hexstring.upcase
     end
 
-    # Comparison operator for sorting and equality
+    # Compares two connection IDs lexicographically by their byte representation.
+    #
+    # ```
+    # a = Ngtcp2::ConnectionID.new(Bytes[0x01])
+    # b = Ngtcp2::ConnectionID.new(Bytes[0x02])
+    # (a <=> b) # => -1
+    # ```
     def <=>(other : ConnectionID) : Int32
       to_bytes <=> other.to_bytes
     end
 
-    # Equality check using ngtcp2_cid_eq
+    # Checks equality with *other* using `ngtcp2_cid_eq`.
     #
-    # Uses the library's native comparison for correctness.
+    # ```
+    # a = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02])
+    # b = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02])
+    # a == b # => true
+    # ```
     def ==(other : ConnectionID) : Bool
       LibNgtcp2.ngtcp2_cid_eq(pointerof(@cid), other.to_unsafe) != 0
     end
 
-    # Hash code for use in hashes and sets
+    # Appends this CID's bytes to *hasher* so `ConnectionID` can be used as a `Hash` key.
+    #
+    # ```
+    # map = {Ngtcp2::ConnectionID.random => "client-1"}
+    # ```
     def hash(hasher)
       to_bytes.hash(hasher)
     end
 
-    # Returns pointer for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::CID` struct for FFI integration.
     #
-    # This allows ConnectionID to be passed directly to ngtcp2 functions.
+    # This allows `ConnectionID` to be passed directly to ngtcp2 functions.
+    #
+    # ```
+    # cid = Ngtcp2::ConnectionID.random
+    # raw_ptr = cid.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::CID)
       pointerof(@cid)
     end
 
-    # String representation for debugging
+    # Writes a debug representation such as `"ConnectionID(0x0102)"` to *io*.
+    #
+    # ```
+    # cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02])
+    # cid.inspect # => "ConnectionID(0x0102)"
+    # ```
     def inspect(io : IO) : Nil
       io << "ConnectionID(0x" << to_hex << ")"
     end
 
+    # Writes a hex string prefixed with `"0x"` to *io*.
+    #
+    # ```
+    # cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02])
+    # cid.to_s # => "0x0102"
+    # ```
     def to_s(io : IO) : Nil
       io << "0x" << to_hex
     end
   end
 
-  # Wrapper for connection ID with associated metadata
+  # Wrapper for a destination connection ID (DCID) with associated metadata.
   #
-  # This represents an active destination connection ID (DCID) with
-  # its sequence number, associated path, and stateless reset token.
+  # Represents an active DCID returned by `Connection#get_active_dcid`, including
+  # its sequence number, associated network path, and optional stateless reset token.
+  #
+  # ```
+  # connection.get_active_dcid.each do |active|
+  #   puts "seq=#{active.sequence} cid=#{active.cid}"
+  # end
+  # ```
   class ActiveConnectionID
+    # Sequence number assigned to this connection ID.
+    #
+    # ```
+    # active.sequence # => 0_u64
+    # ```
     getter sequence : UInt64
+
+    # The connection ID value.
+    #
+    # ```
+    # active.cid.to_hex
+    # ```
     getter cid : ConnectionID
+
+    # The network path associated with this connection ID.
+    #
+    # ```
+    # active.path
+    # ```
     getter path : PathStorage
+
+    # Optional 16-byte stateless reset token associated with this connection ID.
+    #
+    # ```
+    # if token = active.token
+    #   puts "Reset token: #{token.hexstring}"
+    # end
+    # ```
     getter token : Bytes?
 
+    # Creates a new `ActiveConnectionID` with its *sequence*, *cid*, *path*, and optional *token*.
+    #
+    # ```
+    # active = Ngtcp2::ActiveConnectionID.new(0_u64, cid, path, nil)
+    # ```
     def initialize(@sequence : UInt64, @cid : ConnectionID, @path : PathStorage, @token : Bytes?)
     end
 
-    # Create from LibNgtcp2::CidToken
+    # Creates an `ActiveConnectionID` from a `LibNgtcp2::CidToken` struct.
+    #
+    # ```
+    # active = Ngtcp2::ActiveConnectionID.from_cid_token(raw_cid_token)
+    # ```
     def self.from_cid_token(cid_token : LibNgtcp2::CidToken) : ActiveConnectionID
       cid = ConnectionID.from_pointer(pointerof(cid_token.cid))
       path = PathStorage.new(cid_token.ps)

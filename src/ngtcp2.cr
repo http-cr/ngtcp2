@@ -207,11 +207,19 @@ require "./ngtcp2/crypto/openssl_ext" # Load OpenSSL extensions early
 # - [ngtcp2 Documentation](https://nghttp2.org/ngtcp2/) - Upstream C library documentation
 # - [QUIC Working Group](https://quicwg.org/) - IETF QUIC standardization
 module Ngtcp2
+  # Current version of the `ngtcp2` Crystal shard.
   VERSION = "1.0.0"
 
   @@ossl_initialized = false
 
-  # Initialize the OpenSSL crypto backend once per process.
+  # Initializes the OpenSSL QUIC crypto backend once per process.
+  #
+  # Calling this method multiple times is safe; subsequent calls are no-ops.
+  # Raises `Ngtcp2::Error` if backend initialization fails.
+  #
+  # ```
+  # Ngtcp2.init_crypto_ossl
+  # ```
   def self.init_crypto_ossl : Nil
     return if @@ossl_initialized
     result = LibCryptoOssl.ngtcp2_crypto_ossl_init

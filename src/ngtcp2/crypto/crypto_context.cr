@@ -33,6 +33,7 @@ module Ngtcp2
   # crypto_ctx = Ngtcp2::CryptoContext.server(ssl_ctx)
   # ```
   class CryptoContext
+    # Logger for `Ngtcp2::CryptoContext` events.
     Log = ::Log.for(self)
 
     @handle : Pointer(LibCryptoOssl::CryptoOsslCtx)
@@ -40,23 +41,25 @@ module Ngtcp2
     @crypto_conn_ref : CryptoConnRef
     @session : Session?
 
-    # Create a client crypto context
+    # Creates a client `CryptoContext` from an OpenSSL client context and optional SNI *hostname*.
     #
-    # Parameters:
-    # - ssl_ctx: The OpenSSL SSL context (Client)
-    # - hostname: Optional SNI hostname for TLS
-    #
-    # Returns a configured CryptoContext ready for use with a client connection.
+    # ```
+    # ssl_ctx = OpenSSL::SSL::Context::Client.new
+    # ssl_ctx.alpn_protocols = ["h3"]
+    # crypto_ctx = Ngtcp2::CryptoContext.client(ssl_ctx, hostname: "example.com")
+    # ```
     def self.client(ssl_ctx : OpenSSL::SSL::Context::Client, hostname : String? = nil) : CryptoContext
       new(ssl_ctx, SSL::Mode::Client, hostname)
     end
 
-    # Create a server crypto context
+    # Creates a server `CryptoContext` from an OpenSSL server context.
     #
-    # Parameters:
-    # - ssl_ctx: The OpenSSL SSL context (Server)
-    #
-    # Returns a configured CryptoContext ready for use with a server connection.
+    # ```
+    # ssl_ctx = OpenSSL::SSL::Context::Server.new
+    # ssl_ctx.certificate_chain = "cert.pem"
+    # ssl_ctx.private_key = "key.pem"
+    # crypto_ctx = Ngtcp2::CryptoContext.server(ssl_ctx)
+    # ```
     def self.server(ssl_ctx : OpenSSL::SSL::Context::Server) : CryptoContext
       new(ssl_ctx, SSL::Mode::Server, nil)
     end
@@ -101,41 +104,49 @@ module Ngtcp2
       Log.debug { "Crypto context initialization complete" }
     end
 
-    # Set connection handle after ngtcp2_conn is created
+    # Links this crypto context back to the underlying `ngtcp2_conn` *handle*.
     #
-    # This links the crypto context back to the ngtcp2_conn handle.
-    # Must be called after the ngtcp2 connection is created.
+    # Must be called after the `Connection` is created.
     #
-    # Parameters:
-    # - handle: The ngtcp2_conn pointer as a void pointer
+    # ```
+    # crypto_ctx.connection_handle = connection.to_unsafe.as(Pointer(Void))
+    # ```
     def connection_handle=(handle : Pointer(Void))
       @crypto_conn_ref.connection_handle = handle
     end
 
-    # Get the SSL object
+    # Returns the wrapped `SSL` object for inspection or session management.
     #
-    # Exposes the SSL object for inspection.
-    # Direct manipulation via LibSSL functions should be avoided.
+    # ```
+    # status = crypto_ctx.ssl.early_data_status
+    # ```
     getter ssl : SSL
 
-    # Get the TLS session
+    # Returns the `Session` wrapper for the underlying SSL handle.
     #
-    # Returns the Session wrapper for the SSL object.
+    # ```
+    # session = crypto_ctx.session
+    # ```
     def session : Session
       @session || raise "Session not initialized"
     end
 
-    # For ngtcp2_conn_set_tls_native_handle
+    # Returns the underlying `ngtcp2_crypto_ossl_ctx*` pointer for `Connection#tls_native_handle=`.
     #
-    # Returns the underlying crypto context pointer.
+    # ```
+    # connection.tls_native_handle = crypto_ctx.to_unsafe
+    # ```
     def to_unsafe : Pointer(Void)
       @handle.as(Pointer(Void))
     end
 
-    # Destroy the crypto context and free resources
+    # Destroys the crypto context and frees the associated `ngtcp2_crypto_ossl_ctx` and `SSL` resources.
     #
-    # Destroys the ngtcp2_crypto_ossl_ctx and SSL object.
     # Safe to call multiple times (idempotent).
+    #
+    # ```
+    # crypto_ctx.destroy
+    # ```
     def destroy : Nil
       return if @handle.null?
       Log.debug { "Destroying crypto context" }
@@ -144,12 +155,22 @@ module Ngtcp2
       @handle = Pointer(LibCryptoOssl::CryptoOsslCtx).null
     end
 
-    # Check if the crypto context has been destroyed
+    # Returns `true` if `destroy` has already been called on this context.
+    #
+    # ```
+    # crypto_ctx.destroy
+    # crypto_ctx.destroyed? # => true
+    # ```
     def destroyed? : Bool
       @handle.null?
     end
 
-    # Finalize the crypto context on garbage collection
+    # Releases native resources if the context is garbage collected before `destroy`.
+    #
+    # ```
+    # # Invoked automatically by the GC; prefer calling `destroy` explicitly.
+    # crypto_ctx.destroy
+    # ```
     def finalize
       destroy
     end

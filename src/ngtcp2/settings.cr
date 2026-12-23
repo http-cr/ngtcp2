@@ -1,14 +1,31 @@
 module Ngtcp2
-  # Crystal wrapper for ngtcp2_settings with builder pattern
+  # Crystal wrapper for `ngtcp2_settings` with a fluent builder pattern.
   #
-  # This wrapper provides a Crystal-friendly interface to ngtcp2 settings
-  # with sensible defaults and a builder pattern for configuration.
+  # Provides sensible defaults from `ngtcp2_settings_default_versioned` and
+  # chainable configuration methods for congestion control, timeouts, PMTUD,
+  # version negotiation, and logging callbacks.
+  #
+  # ```
+  # settings = Ngtcp2::Settings.new
+  #   .initial_rtt(25.milliseconds)
+  #   .handshake_timeout(10.seconds)
+  #   .max_tx_udp_payload_size(1200)
+  # ```
   class Settings
+    # Default UDP packet buffer size in bytes (1452 bytes for IPv4 over 1500-byte MTU).
     DEFAULT_PACKET_BUFFER = 1452
 
     @settings : LibNgtcp2::Settings
+    @token_buf : Bytes? = nil
+    @preferred_versions_buf : Array(UInt32)? = nil
+    @available_versions_buf : Array(UInt32)? = nil
+    @pmtud_probes_buf : Array(UInt16)? = nil
 
-    # Create a new Settings with ngtcp2 defaults
+    # Creates a new `Settings` instance initialized with ngtcp2 library defaults.
+    #
+    # ```
+    # settings = Ngtcp2::Settings.new
+    # ```
     def initialize
       @settings = LibNgtcp2::Settings.new
       LibNgtcp2.ngtcp2_settings_default_versioned(LibNgtcp2::NGTCP2_SETTINGS_VERSION, pointerof(@settings))
@@ -24,7 +41,11 @@ module Ngtcp2
       self
     end
 
-    # Get the congestion control algorithm
+    # Returns the configured congestion control algorithm.
+    #
+    # ```
+    # settings.congestion_control
+    # ```
     def congestion_control : LibNgtcp2::CCAlgo
       @settings.cc_algo
     end
@@ -39,7 +60,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum UDP payload size for transmission
+    # Returns the maximum UDP payload size for transmission (defaults to `DEFAULT_PACKET_BUFFER`).
+    #
+    # ```
+    # settings.max_tx_udp_payload_size # => 1452
+    # ```
     def max_tx_udp_payload_size : Int32
       max = @settings.max_tx_udp_payload_size
       max > 0 ? max.to_i : DEFAULT_PACKET_BUFFER
@@ -57,7 +82,11 @@ module Ngtcp2
       self
     end
 
-    # Get the initial timestamp
+    # Returns the configured initial timestamp in nanoseconds.
+    #
+    # ```
+    # settings.initial_timestamp
+    # ```
     def initial_timestamp : UInt64
       @settings.initial_ts
     end
@@ -72,7 +101,11 @@ module Ngtcp2
       self
     end
 
-    # Get the initial RTT
+    # Returns the initial RTT estimate as a `Time::Span`.
+    #
+    # ```
+    # settings.initial_rtt
+    # ```
     def initial_rtt : Time::Span
       Time::Span.new(nanoseconds: @settings.initial_rtt.to_i64)
     end
@@ -87,7 +120,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum connection window
+    # Returns the maximum connection-level receive window size in bytes.
+    #
+    # ```
+    # settings.max_window
+    # ```
     def max_window : UInt64
       @settings.max_window
     end
@@ -102,7 +139,11 @@ module Ngtcp2
       self
     end
 
-    # Get the maximum stream window
+    # Returns the maximum per-stream receive window size in bytes.
+    #
+    # ```
+    # settings.max_stream_window
+    # ```
     def max_stream_window : UInt64
       @settings.max_stream_window
     end
@@ -117,7 +158,11 @@ module Ngtcp2
       self
     end
 
-    # Get the handshake timeout
+    # Returns the configured handshake timeout as a `Time::Span`.
+    #
+    # ```
+    # settings.handshake_timeout
+    # ```
     def handshake_timeout : Time::Span
       Time::Span.new(nanoseconds: @settings.handshake_timeout.to_i64)
     end
@@ -132,7 +177,11 @@ module Ngtcp2
       self
     end
 
-    # Get the ACK threshold
+    # Returns the ACK threshold (number of ACK-eliciting packets before sending an immediate ACK).
+    #
+    # ```
+    # settings.ack_thresh
+    # ```
     def ack_thresh : Int32
       @settings.ack_thresh.to_i
     end
@@ -147,7 +196,11 @@ module Ngtcp2
       self
     end
 
-    # Get whether TX UDP payload size shaping is disabled
+    # Returns `true` if TX UDP payload size shaping is disabled.
+    #
+    # ```
+    # settings.no_tx_udp_payload_size_shaping?
+    # ```
     def no_tx_udp_payload_size_shaping? : Bool
       @settings.no_tx_udp_payload_size_shaping != 0
     end
@@ -162,7 +215,11 @@ module Ngtcp2
       self
     end
 
-    # Get the original QUIC version
+    # Returns the original QUIC version offered by the client.
+    #
+    # ```
+    # settings.original_version
+    # ```
     def original_version : UInt32
       @settings.original_version
     end
@@ -177,7 +234,11 @@ module Ngtcp2
       self
     end
 
-    # Get whether PMTUD is disabled
+    # Returns `true` if Path MTU Discovery (PMTUD) is disabled.
+    #
+    # ```
+    # settings.no_pmtud?
+    # ```
     def no_pmtud? : Bool
       @settings.no_pmtud != 0
     end
@@ -192,7 +253,11 @@ module Ngtcp2
       self
     end
 
-    # Get the initial packet number
+    # Returns the configured initial packet number.
+    #
+    # ```
+    # settings.initial_pkt_num
+    # ```
     def initial_pkt_num : UInt32
       @settings.initial_pkt_num
     end
@@ -207,7 +272,11 @@ module Ngtcp2
       self
     end
 
-    # Get the glitch rate limit burst
+    # Returns the glitch rate-limiter burst limit.
+    #
+    # ```
+    # settings.glitch_ratelim_burst
+    # ```
     def glitch_ratelim_burst : UInt64
       @settings.glitch_ratelim_burst
     end
@@ -222,7 +291,11 @@ module Ngtcp2
       self
     end
 
-    # Get the glitch rate limit rate
+    # Returns the glitch rate-limiter refill rate.
+    #
+    # ```
+    # settings.glitch_ratelim_rate
+    # ```
     def glitch_ratelim_rate : UInt64
       @settings.glitch_ratelim_rate
     end
@@ -258,22 +331,11 @@ module Ngtcp2
       self
     end
 
-    # Set address validation token
-    #
-    # Sets a token for address validation (Retry or NEW_TOKEN).
-    #
-    # Parameters:
-    # - token: Token bytes
-    # - token_type: Type of token (RETRY or NEW_TOKEN)
+    # Sets an address validation *token* (`Retry` or `NewToken`) for the connection.
     #
     # ```
-    # settings.token(token_bytes, LibNgtcp2::TokenType::NEW_TOKEN)
+    # settings.token(token_bytes, Ngtcp2::LibNgtcp2::TokenType::NewToken)
     # ```
-    @token_buf : Bytes? = nil
-    @preferred_versions_buf : Array(UInt32)? = nil
-    @available_versions_buf : Array(UInt32)? = nil
-    @pmtud_probes_buf : Array(UInt16)? = nil
-
     def token(token : Bytes, token_type : LibNgtcp2::TokenType) : self
       @token_buf = token
       @settings.token = token.to_unsafe
@@ -282,7 +344,11 @@ module Ngtcp2
       self
     end
 
-    # Get the token type
+    # Returns the configured address validation token type.
+    #
+    # ```
+    # settings.token_type
+    # ```
     def token_type : LibNgtcp2::TokenType
       @settings.token_type
     end
@@ -349,9 +415,11 @@ module Ngtcp2
       self
     end
 
-    # Returns pointer for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::Settings` struct for FFI integration.
     #
-    # This allows Settings to be passed directly to ngtcp2 functions.
+    # ```
+    # raw_ptr = settings.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::Settings)
       pointerof(@settings)
     end

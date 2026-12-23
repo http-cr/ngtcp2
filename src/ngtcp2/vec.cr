@@ -1,8 +1,14 @@
 module Ngtcp2
-  # Crystal wrapper for ngtcp2_vec for I/O operations
+  # Crystal wrapper for `ngtcp2_vec` for scatter/gather I/O operations.
   #
-  # ngtcp2_vec is used for scatter/gather I/O operations, particularly
-  # when sending stream data where multiple buffers need to be sent together.
+  # `Vec` references a byte slice without copying, and is commonly used when
+  # writing stream data where one or more buffers are passed to ngtcp2.
+  #
+  # ```
+  # payload = "hello QUIC".to_slice
+  # vec = Ngtcp2::Vec.new(payload)
+  # vec.size # => 10
+  # ```
   class Vec
     @vec : LibNgtcp2::Vec
     @data : Bytes
@@ -19,19 +25,34 @@ module Ngtcp2
       @vec.len = LibC::SizeT.new(@data.size)
     end
 
-    # Returns the size of the buffer in bytes
+    # Returns the size of the referenced buffer in bytes.
+    #
+    # ```
+    # vec = Ngtcp2::Vec.new(Bytes[1, 2, 3, 4])
+    # vec.size # => 4
+    # ```
     def size : Int32
       @vec.len.to_i
     end
 
-    # Returns the base pointer
+    # Returns the base `UInt8*` pointer to the referenced byte buffer.
+    #
+    # ```
+    # vec = Ngtcp2::Vec.new(Bytes[1, 2, 3, 4])
+    # ptr = vec.base
+    # ```
     def base : UInt8*
       @vec.base
     end
 
-    # Returns pointer for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::Vec` struct for FFI integration.
     #
-    # This allows Vec to be passed directly to ngtcp2 functions.
+    # This allows `Vec` to be passed directly to ngtcp2 C functions.
+    #
+    # ```
+    # vec = Ngtcp2::Vec.new(Bytes[1, 2, 3, 4])
+    # raw_ptr = vec.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::Vec)
       pointerof(@vec)
     end

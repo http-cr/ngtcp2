@@ -65,9 +65,11 @@ module Ngtcp2
       LibNgtcp2.ngtcp2_conn_set_local_addr(@handle, pointerof(addr_struct))
     end
 
-    # Get the current connection path
+    # Returns a pointer to the connection's current `LibNgtcp2::Path` structure.
     #
-    # Returns a pointer to the current path structure.
+    # ```
+    # current_path = connection.path
+    # ```
     def path : Pointer(LibNgtcp2::Path)
       LibNgtcp2.ngtcp2_conn_get_path(@handle)
     end

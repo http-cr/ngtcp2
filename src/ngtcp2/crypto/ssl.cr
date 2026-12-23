@@ -3,10 +3,21 @@ require "openssl"
 require "./ssl_session"
 
 module Ngtcp2
-  # Status of 0-RTT early data in a TLS connection
+  # Status of 0-RTT early data in a TLS connection.
   #
-  # This enum indicates whether early data (0-RTT) was attempted and
-  # whether it was accepted by the server.
+  # Indicates whether early data (0-RTT) was attempted and whether it was
+  # accepted by the server.
+  #
+  # ```
+  # case ssl.early_data_status
+  # when .accepted?
+  #   puts "0-RTT accepted"
+  # when .rejected?
+  #   puts "0-RTT rejected, resending as 1-RTT"
+  # when .not_sent?
+  #   puts "No 0-RTT attempted"
+  # end
+  # ```
   enum EarlyDataStatus
     # No early data was sent
     NotSent = 0
@@ -40,10 +51,18 @@ module Ngtcp2
   # ssl.destroy
   # ```
   class SSL
+    # Logger for `Ngtcp2::SSL` events.
     Log = ::Log.for(self)
 
+    # Role of an `Ngtcp2::SSL` instance (client or server).
+    #
+    # ```
+    # ssl = Ngtcp2::SSL.new(raw_ssl, Ngtcp2::SSL::Mode::Client)
+    # ```
     enum Mode
+      # Client TLS endpoint mode.
       Client
+      # Server TLS endpoint mode.
       Server
     end
 
@@ -51,6 +70,14 @@ module Ngtcp2
     @mode : Mode
     @destroyed : Bool = false
 
+    # Wraps an existing `LibSSL::SSL` *handle* and configures it for QUIC in *mode*.
+    #
+    # Raises `ArgumentError` if *handle* is null, or `Ngtcp2::Error` if QUIC
+    # session configuration fails.
+    #
+    # ```
+    # ssl = Ngtcp2::SSL.new(LibSSL.ssl_new(ssl_ctx), Ngtcp2::SSL::Mode::Client)
+    # ```
     def initialize(@handle, @mode = Mode::Client)
       raise ArgumentError.new("null SSL handle") if @handle.null?
       Ngtcp2.init_crypto_ossl
@@ -69,26 +96,34 @@ module Ngtcp2
       Ngtcp2.check_error(result, "Failed to configure SSL session for QUIC (#{@mode} mode)") if result != 0
     end
 
-    # Create a client SSL object from an SSL_CTX
+    # Creates a client `SSL` object from an OpenSSL `SSL_CTX` and configures it for QUIC.
     #
-    # Returns a new SSL instance configured for client mode and QUIC.
+    # ```
+    # ssl_ctx = OpenSSL::SSL::Context::Client.new
+    # ssl = Ngtcp2::SSL.client(ssl_ctx.to_unsafe)
+    # ```
     def self.client(ssl_ctx : LibSSL::SSLContext) : SSL
       new(LibSSL.ssl_new(ssl_ctx), Mode::Client)
     end
 
-    # Create a server SSL object from an SSL_CTX
+    # Creates a server `SSL` object from an OpenSSL `SSL_CTX` and configures it for QUIC.
     #
-    # Returns a new SSL instance configured for server mode and QUIC.
+    # ```
+    # ssl_ctx = OpenSSL::SSL::Context::Server.new
+    # ssl = Ngtcp2::SSL.server(ssl_ctx.to_unsafe)
+    # ```
     def self.server(ssl_ctx : LibSSL::SSLContext) : SSL
       new(LibSSL.ssl_new(ssl_ctx), Mode::Server)
     end
 
-    # Set SSL connect/accept state
+    # Sets the OpenSSL handshake state (`SSL_set_connect_state` for clients,
+    # `SSL_set_accept_state` for servers).
     #
-    # This calls SSL_set_connect_state for clients or SSL_set_accept_state
-    # for servers.
+    # Returns `self` for method chaining.
     #
-    # Returns self for method chaining.
+    # ```
+    # ssl.activate!
+    # ```
     def activate! : self
       case @mode
       when .client?
@@ -99,100 +134,131 @@ module Ngtcp2
       self
     end
 
-    # Set SNI hostname (client mode only)
+    # Sets the SNI (Server Name Indication) hostname for client connections.
     #
-    # Sets the Server Name Indication hostname for TLS.
-    # Only valid for client mode.
+    # Returns `self` for method chaining.
     #
-    # Returns self for method chaining.
+    # ```
+    # ssl.hostname = "example.com"
+    # ```
     def hostname=(hostname : String) : self
       LibSSLExt.SSL_ctrl(@handle, LibSSLExt::SSL_CTRL_SET_TLSEXT_HOSTNAME, LibSSLExt::TLSEXT_NAMETYPE_HOST_NAME, hostname.to_unsafe.as(Void*))
       self
     end
 
-    # Associate app data (typically CryptoConnRef pointer)
+    # Stores an application data pointer in OpenSSL ex_data slot 0.
     #
-    # Sets application data on the SSL object, typically used
-    # to store a pointer to the CryptoConnRef.
+    # Returns `self` for method chaining.
     #
-    # Returns self for method chaining.
+    # ```
+    # ssl.app_data = user_ptr
+    # ```
     def app_data=(data : Pointer(Void)) : self
       LibSSLExt.SSL_set_ex_data(@handle, 0, data)
       self
     end
 
-    # Get app data from the SSL object
+    # Returns the application data pointer previously set with `app_data=`.
     #
-    # Returns the application data pointer previously set with `app_data=`
+    # ```
+    # ptr = ssl.app_data
+    # ```
     def app_data : Pointer(Void)
       LibSSLExt.SSL_get_ex_data(@handle, 0)
     end
 
-    # Check if this SSL is in client mode
+    # Returns `true` if this `SSL` instance was created in client mode.
+    #
+    # ```
+    # ssl.client? # => true
+    # ```
     def client? : Bool
       @mode.client?
     end
 
-    # Check if this SSL is in server mode
+    # Returns `true` if this `SSL` instance was created in server mode.
+    #
+    # ```
+    # ssl.server? # => false
+    # ```
     def server? : Bool
       @mode.server?
     end
 
-    # Check if the SSL object has been destroyed
+    # Returns `true` if `destroy` has already been called on this `SSL` object.
+    #
+    # ```
+    # ssl.destroy
+    # ssl.destroyed? # => true
+    # ```
     def destroyed? : Bool
       @destroyed
     end
 
-    # Returns the underlying handle for FFI integration
+    # Returns the underlying handle for FFI integration.
     #
     # Prefer using `to_unsafe` where possible.
     protected def handle : LibSSL::SSL
       @handle
     end
 
-    # For FFI integration
+    # Returns the underlying `SSL*` handle as a `Pointer(Void)` for FFI calls.
     #
-    # Returns the SSL handle as a void pointer for use with
-    # ngtcp2 and OpenSSL functions.
+    # ```
+    # raw_ptr = ssl.to_unsafe
+    # ```
     def to_unsafe : Pointer(Void)
       @handle.as(Pointer(Void))
     end
 
-    # Extract current TLS session (for 0-RTT resumption)
+    # Extracts the current `SSLSession` for 0-RTT resumption, or returns `nil`
+    # if no session is available yet.
     #
-    # Extracts the SSL_SESSION from the current SSL connection.
-    # This can be used to save the session for future 0-RTT resumption.
-    #
-    # Returns nil if no session is available (e.g., before handshake completes).
+    # ```
+    # if session = ssl.session
+    #   saved_bytes = session.to_bytes
+    # end
+    # ```
     def session : SSLSession?
       handle = LibSSLExt.SSL_get1_session(@handle)
       return nil if handle.null?
       SSLSession.new(handle)
     end
 
-    # Restore a previous TLS session (for 0-RTT resumption)
+    # Restores a previously saved `SSLSession` for 0-RTT resumption.
     #
-    # Sets a previously saved SSL_SESSION on the SSL object to enable
-    # 0-RTT resumption. Must be called before the handshake.
+    # Must be called before the handshake begins. Returns `true` on success.
     #
-    # Returns true if the session was successfully set, false otherwise.
+    # ```
+    # if restored = Ngtcp2::SSLSession.from_bytes(saved_bytes)
+    #   ssl.session = restored
+    # end
+    # ```
     def session=(session : SSLSession) : Bool
       result = LibSSLExt.SSL_set_session(@handle, session.to_unsafe)
       result == 1
     end
 
-    # Check 0-RTT early data status
+    # Returns the `EarlyDataStatus` indicating whether 0-RTT early data was
+    # not sent, rejected, or accepted.
     #
-    # Returns the status of early data (0-RTT) for this connection.
+    # ```
+    # if ssl.early_data_status.accepted?
+    #   puts "0-RTT early data accepted"
+    # end
+    # ```
     def early_data_status : EarlyDataStatus
       status = LibSSLExt.SSL_get_early_data_status(@handle)
       EarlyDataStatus.new(status)
     end
 
-    # Free the SSL object
+    # Releases the underlying OpenSSL `SSL` handle.
     #
-    # Calls SSL_free to release the SSL resources.
     # Safe to call multiple times (idempotent).
+    #
+    # ```
+    # ssl.destroy
+    # ```
     def destroy : Nil
       return if @destroyed
       Log.debug { "Destroying SSL (mode=#{@mode})" }
@@ -202,7 +268,12 @@ module Ngtcp2
       @destroyed = true
     end
 
-    # Finalize the SSL object on garbage collection
+    # Releases native resources on garbage collection if `destroy` was not called.
+    #
+    # ```
+    # # Invoked automatically by the GC; prefer calling `destroy` explicitly.
+    # ssl.destroy
+    # ```
     def finalize
       destroy
     end

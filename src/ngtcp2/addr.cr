@@ -25,7 +25,12 @@ module Ngtcp2
     @storage : LibNgtcp2::SockaddrUnion
     @addr : LibNgtcp2::Addr
 
-    # Initialize an empty Addr structure with allocated buffer
+    # Initializes an empty `Addr` structure with an allocated `sockaddr` storage buffer.
+    #
+    # ```
+    # addr = Ngtcp2::Addr.new
+    # addr.copy_from_sockaddr(Socket::IPAddress.new("127.0.0.1", 8443))
+    # ```
     def initialize
       @storage = LibNgtcp2::SockaddrUnion.new
       @addr = LibNgtcp2::Addr.new
@@ -86,12 +91,22 @@ module Ngtcp2
       self
     end
 
-    # Get the sockaddr pointer
+    # Returns the raw `LibC::Sockaddr*` pointer to the stored address.
+    #
+    # ```
+    # addr = Ngtcp2::Addr.new(Socket::IPAddress.new("127.0.0.1", 8443))
+    # ptr = addr.to_sockaddr
+    # ```
     def to_sockaddr : LibC::Sockaddr*
       @addr.addr
     end
 
-    # Get the address length
+    # Returns the byte length of the stored `sockaddr` structure.
+    #
+    # ```
+    # addr = Ngtcp2::Addr.new(Socket::IPAddress.new("127.0.0.1", 8443))
+    # addr.addrlen # => 16
+    # ```
     def addrlen : LibC::SocklenT
       @addr.addrlen
     end
@@ -108,11 +123,22 @@ module Ngtcp2
       Socket::IPAddress.from(@addr.addr, @addr.addrlen)
     end
 
-    # Returns pointer for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::Addr` struct for FFI calls.
+    #
+    # ```
+    # addr = Ngtcp2::Addr.new(Socket::IPAddress.new("127.0.0.1", 8443))
+    # raw_ptr = addr.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::Addr)
       pointerof(@addr)
     end
 
+    # Formats the address as `"ip:port"` and writes it to *io*.
+    #
+    # ```
+    # addr = Ngtcp2::Addr.new(Socket::IPAddress.new("127.0.0.1", 8443))
+    # addr.to_s # => "127.0.0.1:8443"
+    # ```
     def to_s(io : IO)
       ip = to_ip_address
       io << ip.address << ":" << ip.port

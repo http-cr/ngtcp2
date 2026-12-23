@@ -1,4 +1,3 @@
-# :nodoc:
 module Ngtcp2
   {% begin %}
     {% config_path = "#{__DIR__}/../../../ext/build-config" %}
@@ -13,6 +12,7 @@ module Ngtcp2
       @[Link(ldflags: "`pkg-config --libs libngtcp2 || printf %s '-lngtcp2'`")]
     {% end %}
   {% end %}
+  # :nodoc:
   lib LibNgtcp2
     NGTCP2_MAX_CIDLEN                         = 20
     NGTCP2_STATELESS_RESET_TOKENLEN           = 16
@@ -700,13 +700,25 @@ module Ngtcp2
     TLSEXT_QUIC_TRANSPORT_PARAMETERS_V1 = 0x39_u16
   end
 
-  # TLS Alert codes (RFC 8446)
-  # These are the raw TLS alert values; QUIC encodes them as 0x100 + alert
+  # TLS alert description codes defined by RFC 8446.
+  #
+  # These are the raw 8-bit TLS alert values. In QUIC `CONNECTION_CLOSE` frames
+  # (RFC 9001 Section 4.8), TLS alerts are encoded as `CRYPTO_ERROR` values
+  # equal to `0x100 + alert`.
+  #
+  # ```
+  # quic_crypto_error = 0x100_u64 + Ngtcp2::TLSAlert::NO_APPLICATION_PROTOCOL
+  # ```
   module TLSAlert
-    UNEXPECTED_MESSAGE      =  10_u8 # 0x0A - QUIC: 0x10A
-    HANDSHAKE_FAILURE       =  40_u8 # 0x28 - QUIC: 0x128
-    MISSING_EXTENSION       = 109_u8 # 0x6D - QUIC: 0x16D
-    UNSUPPORTED_EXTENSION   = 110_u8 # 0x6E - QUIC: 0x16E
-    NO_APPLICATION_PROTOCOL = 120_u8 # 0x78 - QUIC: 0x178
+    # TLS `unexpected_message` alert (`0x0A`; QUIC `CRYPTO_ERROR` `0x10A`).
+    UNEXPECTED_MESSAGE = 10_u8
+    # TLS `handshake_failure` alert (`0x28`; QUIC `CRYPTO_ERROR` `0x128`).
+    HANDSHAKE_FAILURE = 40_u8
+    # TLS `missing_extension` alert (`0x6D`; QUIC `CRYPTO_ERROR` `0x16D`).
+    MISSING_EXTENSION = 109_u8
+    # TLS `unsupported_extension` alert (`0x6E`; QUIC `CRYPTO_ERROR` `0x16E`).
+    UNSUPPORTED_EXTENSION = 110_u8
+    # TLS `no_application_protocol` alert (`0x78`; QUIC `CRYPTO_ERROR` `0x178`).
+    NO_APPLICATION_PROTOCOL = 120_u8
   end
 end

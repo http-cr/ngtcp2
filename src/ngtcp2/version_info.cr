@@ -64,26 +64,48 @@ module Ngtcp2
   class VersionInfo
     # The QUIC version chosen for this connection.
     # This is negotiated during the handshake.
+    #
+    # ```
+    # info = Ngtcp2::VersionInfo.new(0x00000001_u32, [0x00000001_u32])
+    # info.chosen_version # => 0x00000001_u32
+    # ```
     getter chosen_version : UInt32
 
     # The list of QUIC versions supported by this endpoint.
     # The peer can use this to upgrade to a better version in future connections.
+    #
+    # ```
+    # info = Ngtcp2::VersionInfo.new(0x00000001_u32, [0x00000001_u32, 0x6b3343cf_u32])
+    # info.available_versions # => [0x00000001_u32, 0x6b3343cf_u32]
+    # ```
     getter available_versions : Array(UInt32)
 
-    # Creates a new VersionInfo with the specified chosen and available versions.
+    # Creates a new `VersionInfo` with the specified chosen and available versions.
     #
     # - `chosen_version` - The version being used for this connection
     # - `available_versions` - All versions this endpoint supports
     #
     # The `chosen_version` should typically be included in `available_versions`,
     # though this is not strictly required by the protocol.
+    #
+    # ```
+    # info = Ngtcp2::VersionInfo.new(
+    #   chosen_version: 0x00000001_u32,
+    #   available_versions: [0x00000001_u32, 0x6b3343cf_u32]
+    # )
+    # ```
     def initialize(@chosen_version : UInt32, @available_versions : Array(UInt32))
     end
 
-    # Converts to the low-level LibNgtcp2::VersionInfo structure.
+    # Converts to the low-level `LibNgtcp2::VersionInfo` structure.
     #
     # This serializes the version list into the wire format (big-endian 32-bit
     # integers) required by the QUIC transport parameters.
+    #
+    # ```
+    # info = Ngtcp2::VersionInfo.new(0x00000001_u32, [0x00000001_u32])
+    # lib_info = info.to_lib
+    # ```
     def to_lib : LibNgtcp2::VersionInfo
       ver_info = LibNgtcp2::VersionInfo.new
       ver_info.chosen_version = @chosen_version

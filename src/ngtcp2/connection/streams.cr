@@ -80,9 +80,13 @@ module Ngtcp2
 
     # Flow Control
 
-    # Extend the connection-level flow control window
+    # Extends the connection-level receive flow control window by *datalen* bytes.
     #
-    # This tells the peer that more data can be sent across all streams.
+    # Call this after consuming received stream data so the peer can send more bytes.
+    #
+    # ```
+    # connection.extend_max_offset(received_bytes.size.to_u64)
+    # ```
     def extend_max_offset(datalen : UInt64)
       LibNgtcp2.ngtcp2_conn_extend_max_offset(@handle, datalen)
     end
@@ -105,40 +109,78 @@ module Ngtcp2
       LibNgtcp2.ngtcp2_conn_extend_max_streams_uni(@handle, LibC::SizeT.new(count))
     end
 
-    # Get remaining connection-level flow control window
+    # Returns the remaining connection-level send flow control window in bytes.
+    #
+    # ```
+    # available = connection.max_data_left
+    # ```
     def max_data_left : UInt64
       LibNgtcp2.ngtcp2_conn_get_max_data_left(@handle)
     end
 
-    # Get number of bidirectional streams that can be opened
+    # Returns the number of additional locally-initiated bidirectional streams that may be opened.
+    #
+    # ```
+    # if connection.streams_bidi_left > 0
+    #   stream = connection.open_bidi_stream
+    # end
+    # ```
     def streams_bidi_left : UInt64
       LibNgtcp2.ngtcp2_conn_get_streams_bidi_left(@handle)
     end
 
-    # Get number of unidirectional streams that can be opened
+    # Returns the number of additional locally-initiated unidirectional streams that may be opened.
+    #
+    # ```
+    # if connection.streams_uni_left > 0
+    #   stream = connection.open_uni_stream
+    # end
+    # ```
     def streams_uni_left : UInt64
       LibNgtcp2.ngtcp2_conn_get_streams_uni_left(@handle)
     end
 
-    # Shutdown a stream with an application error code
-    # Sends RESET_STREAM (write direction) and STOP_SENDING (read direction)
+    # Shuts down both read and write directions of *stream_id* with *error_code*.
+    #
+    # Sends both `RESET_STREAM` and `STOP_SENDING` frames. Returns `0` on success
+    # or a negative ngtcp2 error code.
+    #
+    # ```
+    # connection.shutdown_stream(stream_id, 0x010c_u64)
+    # ```
     def shutdown_stream(stream_id : Int64, error_code : UInt64) : Int32
       LibNgtcp2.ngtcp2_conn_shutdown_stream(@handle, 0_u32, stream_id, error_code)
     end
 
-    # Shutdown stream write direction with an application error code
-    # Sends RESET_STREAM frame
+    # Shuts down the write direction of *stream_id* with *error_code* (`RESET_STREAM`).
+    #
+    # Returns `0` on success or a negative ngtcp2 error code.
+    #
+    # ```
+    # connection.shutdown_stream_write(stream_id, 0x010c_u64)
+    # ```
     def shutdown_stream_write(stream_id : Int64, error_code : UInt64) : Int32
       LibNgtcp2.ngtcp2_conn_shutdown_stream_write(@handle, 0_u32, stream_id, error_code)
     end
 
-    # Shutdown stream read direction with an application error code
-    # Sends STOP_SENDING frame
+    # Shuts down the read direction of *stream_id* with *error_code* (`STOP_SENDING`).
+    #
+    # Returns `0` on success or a negative ngtcp2 error code.
+    #
+    # ```
+    # connection.shutdown_stream_read(stream_id, 0x010c_u64)
+    # ```
     def shutdown_stream_read(stream_id : Int64, error_code : UInt64) : Int32
       LibNgtcp2.ngtcp2_conn_shutdown_stream_read(@handle, 0_u32, stream_id, error_code)
     end
 
-    # Get remaining congestion window
+    # Returns the remaining congestion window capacity in bytes.
+    #
+    # ```
+    # if connection.cwnd_left > 0
+    #   # Congestion window has room for more packets
+    # end
+    # ```
     def cwnd_left : LibC::SizeT
       LibNgtcp2.ngtcp2_conn_get_cwnd_left(@handle)
     end

@@ -22,9 +22,15 @@ module Ngtcp2
       )
     end
 
-    # Generate an outgoing packet
+    # Generates an outgoing QUIC packet (handshake, ACK, control frames, etc.) into *buffer*.
     #
-    # Returns the number of bytes written, or a negative error code.
+    # Returns the number of bytes written (`0` if nothing to send), or a negative error code.
+    #
+    # ```
+    # buf = Bytes.new(1452)
+    # written = connection.write_packet(path, buf, timestamp)
+    # socket.send(buf[0, written]) if written > 0
+    # ```
     def write_packet(
       path : PathStorage,
       buffer : Bytes,
@@ -127,19 +133,35 @@ module Ngtcp2
 
     # Timing
 
-    # Get connection expiry time
+    # Returns the absolute timestamp (in nanoseconds) when the connection's next timer expires.
+    #
+    # ```
+    # deadline = connection.expiry
+    # ```
     def expiry : UInt64
       LibNgtcp2.ngtcp2_conn_get_expiry(@handle)
     end
 
-    # Handle connection expiry
+    # Processes timer expiration at *timestamp* (retransmissions, idle timeout, handshake timeout).
+    #
+    # Raises `Ngtcp2::Error` if the connection has timed out or encountered a fatal error.
+    #
+    # ```
+    # if now >= connection.expiry
+    #   connection.handle_expiry(now)
+    # end
+    # ```
     def handle_expiry(timestamp : UInt64)
       Log.trace { "Handling connection expiry at timestamp #{timestamp}" }
       result = LibNgtcp2.ngtcp2_conn_handle_expiry(@handle, timestamp)
       Ngtcp2.check_error(result) if result < 0
     end
 
-    # Get PTO (Probe Timeout)
+    # Returns the current Probe Timeout (PTO) duration in nanoseconds.
+    #
+    # ```
+    # pto_ns = connection.pto
+    # ```
     def pto : UInt64
       LibNgtcp2.ngtcp2_conn_get_pto(@handle)
     end
@@ -212,7 +234,16 @@ module Ngtcp2
 
     # Connection Close
 
-    # Write a connection close packet
+    # Writes a `CONNECTION_CLOSE` packet into *buffer* using *ccerr* and returns the bytes written.
+    #
+    # Raises `Ngtcp2::Error` on failure.
+    #
+    # ```
+    # ccerr = Ngtcp2::ConnectionCloseError.new.set_application_error(0_u64, "Closing")
+    # buf = Bytes.new(1452)
+    # written = connection.write_connection_close(path, buf, ccerr, timestamp)
+    # socket.send(buf[0, written]) if written > 0
+    # ```
     def write_connection_close(
       path : PathStorage,
       buffer : Bytes,
@@ -235,12 +266,14 @@ module Ngtcp2
       written.to_i32
     end
 
-    # Write aggregate packets for improved performance
+    # Writes multiple coalesced QUIC packets for UDP GSO (Generic Segmentation Offload).
     #
-    # Coalesces multiple QUIC packets into a single UDP datagram.
-    # The write_pkt callback is called for each packet written.
+    # Invokes *write_pkt* to fill individual packets into *buffer* and returns
+    # `{total_bytes_written, gso_segment_size}`. Raises `Ngtcp2::Error` on failure.
     #
-    # Returns the total number of bytes written, or a negative error code.
+    # ```
+    # written, gsolen = connection.write_aggregate_pkt(path, buffer, write_cb, timestamp)
+    # ```
     def write_aggregate_pkt(
       path : PathStorage,
       buffer : Bytes,
@@ -266,12 +299,14 @@ module Ngtcp2
       {written.to_i32, gsolen.to_i32}
     end
 
-    # Write aggregate packets with packet count limit
+    # Writes up to *num_pkts* coalesced QUIC packets for UDP GSO.
     #
-    # Like write_aggregate_pkt but allows specifying the maximum number
-    # of packets to write. If num_pkts is 0, writes as many as possible.
+    # If *num_pkts* is `0`, writes as many packets as fit in *buffer*. Returns
+    # `{total_bytes_written, gso_segment_size}` and raises `Ngtcp2::Error` on failure.
     #
-    # Returns the total number of bytes written, or a negative error code.
+    # ```
+    # written, gsolen = connection.write_aggregate_pkt2(path, buffer, write_cb, 16, timestamp)
+    # ```
     def write_aggregate_pkt2(
       path : PathStorage,
       buffer : Bytes,

@@ -33,9 +33,20 @@ module Ngtcp2
   # )
   # ```
   module CryptoToken
-    # Generate a Retry token (v1 format)
+    # Generates a Retry token (v1 format) for client address validation.
     #
-    # Returns the generated token as Bytes.
+    # Returns the generated token as `Bytes`. Raises `Ngtcp2::Error` on failure.
+    #
+    # ```
+    # token = Ngtcp2::CryptoToken.generate_retry_token(
+    #   secret: secret,
+    #   version: 0x00000001_u32,
+    #   remote_addr: client_addr,
+    #   retry_scid: retry_scid,
+    #   odcid: original_dcid,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.generate_retry_token(
       secret : Bytes,
       version : UInt32,
@@ -62,10 +73,21 @@ module Ngtcp2
       token[0, written.to_i]
     end
 
-    # Verify a Retry token (v1 format)
+    # Verifies a Retry token (v1 format) and returns the original Destination Connection ID.
     #
-    # Returns the original DCID if verification succeeds.
-    # Raises an error if verification fails.
+    # Raises `Ngtcp2::Error` if the token is invalid, tampered, or expired past *timeout* nanoseconds.
+    #
+    # ```
+    # odcid = Ngtcp2::CryptoToken.verify_retry_token(
+    #   token: token,
+    #   secret: secret,
+    #   version: 0x00000001_u32,
+    #   remote_addr: client_addr,
+    #   dcid: dcid,
+    #   timeout: 10_000_000_000_u64,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.verify_retry_token(
       token : Bytes,
       secret : Bytes,
@@ -97,9 +119,20 @@ module Ngtcp2
       odcid
     end
 
-    # Generate a Retry token (v2 format - newer, recommended)
+    # Generates a Retry token (v2 format, recommended for new deployments).
     #
-    # Returns the generated token as Bytes.
+    # Returns the generated token as `Bytes`. Raises `Ngtcp2::Error` on failure.
+    #
+    # ```
+    # token = Ngtcp2::CryptoToken.generate_retry_token2(
+    #   secret: secret,
+    #   version: 0x00000001_u32,
+    #   remote_addr: client_addr,
+    #   retry_scid: retry_scid,
+    #   odcid: original_dcid,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.generate_retry_token2(
       secret : Bytes,
       version : UInt32,
@@ -126,10 +159,21 @@ module Ngtcp2
       token[0, written.to_i]
     end
 
-    # Verify a Retry token (v2 format)
+    # Verifies a Retry token (v2 format) and returns the original Destination Connection ID.
     #
-    # Returns the original DCID if verification succeeds.
-    # Raises an error if verification fails.
+    # Raises `Ngtcp2::Error` if verification fails or the token has expired.
+    #
+    # ```
+    # odcid = Ngtcp2::CryptoToken.verify_retry_token2(
+    #   token: token,
+    #   secret: secret,
+    #   version: 0x00000001_u32,
+    #   remote_addr: client_addr,
+    #   dcid: dcid,
+    #   timeout: 10_000_000_000_u64,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.verify_retry_token2(
       token : Bytes,
       secret : Bytes,
@@ -161,9 +205,17 @@ module Ngtcp2
       odcid
     end
 
-    # Generate a Regular token (v1 format) for 0-RTT resumption
+    # Generates a Regular token (v1 format) for `NEW_TOKEN` frames and 0-RTT resumption.
     #
-    # Returns the generated token as Bytes.
+    # Returns the generated token as `Bytes`. Raises `Ngtcp2::Error` on failure.
+    #
+    # ```
+    # token = Ngtcp2::CryptoToken.generate_regular_token(
+    #   secret: secret,
+    #   remote_addr: client_addr,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.generate_regular_token(
       secret : Bytes,
       remote_addr : Socket::IPAddress,
@@ -184,9 +236,19 @@ module Ngtcp2
       token[0, written.to_i]
     end
 
-    # Verify a Regular token (v1 format)
+    # Verifies a Regular token (v1 format) received in a client Initial packet.
     #
-    # Raises an error if verification fails.
+    # Raises `Ngtcp2::Error` if verification fails or the token has expired.
+    #
+    # ```
+    # Ngtcp2::CryptoToken.verify_regular_token(
+    #   token: token,
+    #   secret: secret,
+    #   remote_addr: client_addr,
+    #   timeout: 3_600_000_000_000_u64,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.verify_regular_token(
       token : Bytes,
       secret : Bytes,
@@ -208,9 +270,18 @@ module Ngtcp2
       Ngtcp2.check_error(result, "Failed to verify regular token") if result != 0
     end
 
-    # Generate a Regular token (v2 format - with custom data)
+    # Generates a Regular token (v2 format) embedding arbitrary application *data*.
     #
-    # Returns the generated token as Bytes.
+    # Returns the generated token as `Bytes`. Raises `Ngtcp2::Error` on failure.
+    #
+    # ```
+    # token = Ngtcp2::CryptoToken.generate_regular_token2(
+    #   secret: secret,
+    #   remote_addr: client_addr,
+    #   data: "region=us-east".to_slice,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.generate_regular_token2(
       secret : Bytes,
       remote_addr : Socket::IPAddress,
@@ -234,10 +305,19 @@ module Ngtcp2
       token[0, written.to_i]
     end
 
-    # Verify a Regular token (v2 format) and extract custom data
+    # Verifies a Regular token (v2 format) and returns the embedded application data.
     #
-    # Returns the extracted custom data as Bytes.
-    # Raises an error if verification fails.
+    # Raises `Ngtcp2::Error` if verification fails or the token has expired.
+    #
+    # ```
+    # payload = Ngtcp2::CryptoToken.verify_regular_token2(
+    #   token: token,
+    #   secret: secret,
+    #   remote_addr: client_addr,
+    #   timeout: 3_600_000_000_000_u64,
+    #   timestamp: Time.utc.to_unix_ns.to_u64
+    # )
+    # ```
     def self.verify_regular_token2(
       token : Bytes,
       secret : Bytes,

@@ -23,10 +23,18 @@ module Ngtcp2
   # stream.shutdown
   # ```
   class Stream
+    # Logger for `Ngtcp2::Stream` events.
     Log = ::Log.for(self)
 
+    # Directionality of a QUIC stream when opening a new stream.
+    #
+    # ```
+    # stream = Ngtcp2::Stream.new(connection, Ngtcp2::Stream::Direction::Bidi)
+    # ```
     enum Direction
+      # Bidirectional stream supporting both reading and writing.
       Bidi
+      # Unidirectional stream supporting writing by the initiator and reading by the peer.
       Uni
     end
 
@@ -81,7 +89,12 @@ module Ngtcp2
       Log.info { "Opened #{direction.to_s.downcase}directional stream (id=#{@stream_id})" }
     end
 
-    # Returns the stream ID
+    # Returns the 62-bit QUIC stream identifier.
+    #
+    # ```
+    # stream = connection.open_bidi_stream
+    # puts stream.stream_id
+    # ```
     getter stream_id : Int64
 
     # Write stream data to a packet
@@ -224,18 +237,31 @@ module Ngtcp2
       LibNgtcp2.ngtcp2_conn_get_stream_user_data(@connection.to_unsafe, @stream_id)
     end
 
-    # Returns the stream ID for FFI integration
+    # Returns the stream ID as an `Int64` for FFI integration.
     #
-    # This allows Stream to be converted to Int64 for use with lower-level APIs.
+    # This allows `Stream` to be converted to `Int64` for use with lower-level APIs.
+    #
+    # ```
+    # raw_id = stream.to_unsafe
+    # ```
     def to_unsafe : Int64
       @stream_id
     end
 
-    # String representation for debugging
+    # Writes a debug representation including stream ID and locality to *io*.
+    #
+    # ```
+    # puts stream.inspect
+    # ```
     def inspect(io : IO) : Nil
       io << "Stream(id=" << @stream_id << ", local=" << local? << ")"
     end
 
+    # Writes a concise string representation of the stream to *io*.
+    #
+    # ```
+    # puts stream.to_s
+    # ```
     def to_s(io : IO) : Nil
       io << "Stream(" << @stream_id << ")"
     end

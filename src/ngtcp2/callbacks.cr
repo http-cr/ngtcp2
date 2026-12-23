@@ -26,39 +26,201 @@ module Ngtcp2
   # The callbacks instance boxes itself as user_data, and closures can capture
   # surrounding scope for maximum flexibility.
   class Callbacks
+    # Logger for `Ngtcp2::Callbacks` dispatch events.
     Log = ::Log.for(self)
 
+    # Endpoint role for configuring client- or server-specific crypto callbacks.
+    #
+    # ```
+    # callbacks = Ngtcp2::Callbacks.new(Ngtcp2::Callbacks::Role::Client)
+    # ```
     enum Role
+      # Client QUIC endpoint role.
       Client
+      # Server QUIC endpoint role.
       Server
     end
 
-    # Proc type aliases with ALL ngtcp2 parameters
+    # Callback invoked when the QUIC/TLS handshake completes (`conn`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::HandshakeCompletedProc = ->(conn : Ngtcp2::Connection) { }
+    # ```
     alias HandshakeCompletedProc = Proc(Connection, Nil)
+
+    # Callback invoked when the QUIC handshake is confirmed (`conn`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::HandshakeConfirmedProc = ->(conn : Ngtcp2::Connection) { }
+    # ```
     alias HandshakeConfirmedProc = Proc(Connection, Nil)
+
+    # Callback invoked when stream data arrives (`conn, flags, stream_id, offset, data, stream_user_data`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvStreamDataProc = ->(conn : Ngtcp2::Connection, flags : UInt32, stream_id : Int64, offset : UInt64, data : Bytes, stream_user_data : Void*) { }
+    # ```
     alias RecvStreamDataProc = Proc(Connection, UInt32, Int64, UInt64, Bytes, Void*, Nil)
+
+    # Callback invoked when the peer opens a new remote stream (`conn, stream_id`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::StreamOpenProc = ->(conn : Ngtcp2::Connection, stream_id : Int64) { }
+    # ```
     alias StreamOpenProc = Proc(Connection, Int64, Nil)
+
+    # Callback invoked when a stream is closed (`conn, flags, stream_id, app_error_code, stream_user_data`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::StreamCloseProc = ->(conn : Ngtcp2::Connection, flags : UInt32, stream_id : Int64, app_error_code : UInt64, stream_user_data : Void*) { }
+    # ```
     alias StreamCloseProc = Proc(Connection, UInt32, Int64, UInt64, Void*, Nil)
+
+    # Callback invoked when a `RESET_STREAM` frame is received (`conn, stream_id, final_size, stream_user_data, app_error_code`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::StreamResetProc = ->(conn : Ngtcp2::Connection, stream_id : Int64, final_size : UInt64, stream_user_data : Void*, app_error_code : UInt64) { }
+    # ```
     alias StreamResetProc = Proc(Connection, Int64, UInt64, Void*, UInt64, Nil)
+
+    # Callback invoked when a `STOP_SENDING` frame is received (`conn, stream_id, app_error_code, stream_user_data`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::StreamStopSendingProc = ->(conn : Ngtcp2::Connection, stream_id : Int64, app_error_code : UInt64, stream_user_data : Void*) { }
+    # ```
     alias StreamStopSendingProc = Proc(Connection, Int64, UInt64, Void*, Nil)
+
+    # Callback invoked when sent stream data is acknowledged (`conn, stream_id, offset, datalen, stream_user_data`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::AckedStreamDataProc = ->(conn : Ngtcp2::Connection, stream_id : Int64, offset : UInt64, datalen : UInt64, stream_user_data : Void*) { }
+    # ```
     alias AckedStreamDataProc = Proc(Connection, Int64, UInt64, UInt64, Void*, Nil)
+
+    # Callback invoked when a QUIC `DATAGRAM` frame is received (`conn, flags, data`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvDatagramProc = ->(conn : Ngtcp2::Connection, flags : UInt32, data : Bytes) { }
+    # ```
     alias RecvDatagramProc = Proc(Connection, UInt32, Bytes, Nil)
+
+    # Callback invoked when a sent datagram is acknowledged (`conn, dgram_id`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::AckDatagramProc = ->(conn : Ngtcp2::Connection, dgram_id : UInt64) { }
+    # ```
     alias AckDatagramProc = Proc(Connection, UInt64, Nil)
+
+    # Callback invoked when a sent datagram is declared lost (`conn, dgram_id`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::LostDatagramProc = ->(conn : Ngtcp2::Connection, dgram_id : UInt64) { }
+    # ```
     alias LostDatagramProc = Proc(Connection, UInt64, Nil)
+
+    # Callback invoked to fill a buffer with cryptographically secure random bytes (`dest, ctx, usage`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RandProc = ->(dest : Bytes, ctx : Void*, usage : Int32) { Random::Secure.random_bytes(dest) }
+    # ```
     alias RandProc = Proc(Bytes, Void*, Int32, Nil)
+
+    # Callback invoked to generate a new Connection ID and 16-byte stateless reset token (`conn, cid, token, cidlen`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::GetNewConnectionIdProc = ->(conn : Ngtcp2::Connection, cid : Ngtcp2::ConnectionID, token : Bytes, cidlen : LibC::SizeT) { 0 }
+    # ```
     alias GetNewConnectionIdProc = Proc(Connection, ConnectionID, Bytes, LibC::SizeT, Int32)
+
+    # Callback invoked when a retired Connection ID can be removed (`conn, cid`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RemoveConnectionIdProc = ->(conn : Ngtcp2::Connection, cid : Ngtcp2::ConnectionID) { }
+    # ```
     alias RemoveConnectionIdProc = Proc(Connection, ConnectionID, Nil)
+
+    # Callback invoked when the peer extends the maximum stream limit (`conn, max_streams`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::ExtendMaxStreamsProc = ->(conn : Ngtcp2::Connection, max_streams : UInt64) { }
+    # ```
     alias ExtendMaxStreamsProc = Proc(Connection, UInt64, Nil)
+
+    # Callback invoked when a stream's flow control window is extended (`conn, stream_id, max_data, stream_user_data`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::ExtendMaxStreamDataProc = ->(conn : Ngtcp2::Connection, stream_id : Int64, max_data : UInt64, stream_user_data : Void*) { }
+    # ```
     alias ExtendMaxStreamDataProc = Proc(Connection, Int64, UInt64, Void*, Nil)
+
+    # Callback invoked when path validation finishes (`conn, flags, path, old_path, res`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::PathValidationProc = ->(conn : Ngtcp2::Connection, flags : UInt32, path : Pointer(Ngtcp2::LibNgtcp2::Path), old_path : Pointer(Ngtcp2::LibNgtcp2::Path), res : Int32) { }
+    # ```
     alias PathValidationProc = Proc(Connection, UInt32, Pointer(LibNgtcp2::Path), Pointer(LibNgtcp2::Path), Int32, Nil)
+
+    # Callback invoked when path validation begins (`conn, path, old_path`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::BeginPathValidationProc = ->(conn : Ngtcp2::Connection, path : Pointer(Ngtcp2::LibNgtcp2::Path), old_path : Pointer(Ngtcp2::LibNgtcp2::Path)) { }
+    # ```
     alias BeginPathValidationProc = Proc(Connection, Pointer(LibNgtcp2::Path), Pointer(LibNgtcp2::Path), Nil)
+
+    # Callback invoked when a Destination Connection ID changes status (`conn, status_type, seq, cid, token`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::DcidStatusProc = ->(conn : Ngtcp2::Connection, status_type : Int32, seq : UInt64, cid : Ngtcp2::ConnectionID, token : Bytes) { }
+    # ```
     alias DcidStatusProc = Proc(Connection, Int32, UInt64, ConnectionID, Bytes, Nil)
+
+    # Callback invoked when the server sends a `NEW_TOKEN` frame (`conn, token`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvNewTokenProc = ->(conn : Ngtcp2::Connection, token : Bytes) { }
+    # ```
     alias RecvNewTokenProc = Proc(Connection, Bytes, Nil)
+
+    # Callback invoked when a Version Negotiation packet is received (`conn, hd, sv, nsv`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvVersionNegotiationProc = ->(conn : Ngtcp2::Connection, hd : Ngtcp2::LibNgtcp2::PktHd, sv : UInt32*, nsv : LibC::SizeT) { }
+    # ```
     alias RecvVersionNegotiationProc = Proc(Connection, LibNgtcp2::PktHd, UInt32*, LibC::SizeT, Nil)
+
+    # Callback invoked when a Stateless Reset packet is received (`conn, sr`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvStatelessResetProc = ->(conn : Ngtcp2::Connection, sr : Ngtcp2::LibNgtcp2::PktStatelessReset) { }
+    # ```
     alias RecvStatelessResetProc = Proc(Connection, LibNgtcp2::PktStatelessReset, Nil)
+
+    # Callback invoked when a new RX encryption key is installed (`conn, level, crypto_ctx`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvRxKeyProc = ->(conn : Ngtcp2::Connection, level : Int32, crypto_ctx : Void*) { }
+    # ```
     alias RecvRxKeyProc = Proc(Connection, Int32, Void*, Nil)
+
+    # Callback invoked when a new TX encryption key is installed (`conn, level, crypto_ctx`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::RecvTxKeyProc = ->(conn : Ngtcp2::Connection, level : Int32, crypto_ctx : Void*) { }
+    # ```
     alias RecvTxKeyProc = Proc(Connection, Int32, Void*, Nil)
+
+    # Callback invoked to select a server preferred address (`conn, dest, ipv4, ipv6`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::SelectPreferredAddrProc = ->(conn : Ngtcp2::Connection, dest : Pointer(Ngtcp2::LibNgtcp2::Path), ipv4 : Pointer(Ngtcp2::LibNgtcp2::Addr), ipv6 : Pointer(Ngtcp2::LibNgtcp2::Addr)) { }
+    # ```
     alias SelectPreferredAddrProc = Proc(Connection, Pointer(LibNgtcp2::Path), Pointer(LibNgtcp2::Addr), Pointer(LibNgtcp2::Addr), Nil)
+
+    # Callback invoked when 0-RTT early data is rejected by the server (`conn`).
+    #
+    # ```
+    # cb : Ngtcp2::Callbacks::TlsEarlyDataRejectedProc = ->(conn : Ngtcp2::Connection) { }
+    # ```
     alias TlsEarlyDataRejectedProc = Proc(Connection, Nil)
 
     @callbacks : Pointer(LibNgtcp2::Callbacks)
@@ -102,110 +264,255 @@ module Ngtcp2
     @select_preferred_addr : SelectPreferredAddrProc?       # Optional
     @tls_early_data_rejected : TlsEarlyDataRejectedProc?    # Optional
 
+    # Creates a new `Callbacks` registry for the given endpoint *role* (`:client`, `:server`, or `Role`).
+    #
+    # ```
+    # callbacks = Ngtcp2::Callbacks.new(:client)
+    # ```
     def initialize(role : Role | Symbol)
       @role = normalize_role(role)
       @callbacks = build_callbacks
       Log.debug { "Registered callbacks instance in global registry" }
     end
 
-    # Block-based callback registration (returns self for chaining)
-    # All callbacks receive full parameter set from ngtcp2
-
+    # Registers a handler invoked when the QUIC/TLS handshake completes.
+    #
+    # ```
+    # callbacks.on_handshake_completed do |conn|
+    #   puts "Handshake complete!"
+    # end
+    # ```
     def on_handshake_completed(&block : HandshakeCompletedProc) : self
       @handshake_completed = block
       self
     end
 
+    # Registers a handler invoked when the QUIC handshake is confirmed by the peer.
+    #
+    # ```
+    # callbacks.on_handshake_confirmed do |conn|
+    #   puts "Handshake confirmed!"
+    # end
+    # ```
     def on_handshake_confirmed(&block : HandshakeConfirmedProc) : self
       @handshake_confirmed = block
       self
     end
 
+    # Registers a handler invoked when stream data is received from the peer.
+    #
+    # ```
+    # callbacks.on_recv_stream_data do |conn, flags, stream_id, offset, data, stream_user_data|
+    #   puts "Stream #{stream_id}: #{data.size} bytes at offset #{offset}"
+    # end
+    # ```
     def on_recv_stream_data(&block : RecvStreamDataProc) : self
       @recv_stream_data = block
       self
     end
 
+    # Registers a handler invoked when the peer opens a new remote stream.
+    #
+    # ```
+    # callbacks.on_stream_open do |conn, stream_id|
+    #   puts "Peer opened stream #{stream_id}"
+    # end
+    # ```
     def on_stream_open(&block : StreamOpenProc) : self
       @stream_open = block
       self
     end
 
+    # Registers a handler invoked when a stream is closed.
+    #
+    # ```
+    # callbacks.on_stream_close do |conn, flags, stream_id, app_error_code, stream_user_data|
+    #   puts "Stream #{stream_id} closed (error=#{app_error_code})"
+    # end
+    # ```
     def on_stream_close(&block : StreamCloseProc) : self
       @stream_close = block
       self
     end
 
+    # Registers a handler invoked when a `RESET_STREAM` frame is received for a stream.
+    #
+    # ```
+    # callbacks.on_stream_reset do |conn, stream_id, final_size, stream_user_data, app_error_code|
+    #   puts "Stream #{stream_id} reset (error=#{app_error_code})"
+    # end
+    # ```
     def on_stream_reset(&block : StreamResetProc) : self
       @stream_reset = block
       self
     end
 
+    # Registers a handler invoked when a `STOP_SENDING` frame is received for a stream.
+    #
+    # ```
+    # callbacks.on_stream_stop_sending do |conn, stream_id, app_error_code, stream_user_data|
+    #   puts "Peer requested stop_sending on stream #{stream_id}"
+    # end
+    # ```
     def on_stream_stop_sending(&block : StreamStopSendingProc) : self
       @stream_stop_sending = block
       self
     end
 
+    # Registers a handler invoked when previously transmitted stream data is acknowledged.
+    #
+    # ```
+    # callbacks.on_acked_stream_data do |conn, stream_id, offset, datalen, stream_user_data|
+    #   puts "Acked #{datalen} bytes on stream #{stream_id} at offset #{offset}"
+    # end
+    # ```
     def on_acked_stream_data(&block : AckedStreamDataProc) : self
       @acked_stream_data = block
       self
     end
 
+    # Registers a handler invoked when an unreliable QUIC `DATAGRAM` frame is received.
+    #
+    # ```
+    # callbacks.on_recv_datagram do |conn, flags, data|
+    #   puts "Received #{data.size}-byte datagram"
+    # end
+    # ```
     def on_recv_datagram(&block : RecvDatagramProc) : self
       @recv_datagram = block
       self
     end
 
+    # Registers a handler invoked when a sent datagram is acknowledged.
+    #
+    # ```
+    # callbacks.on_ack_datagram do |conn, dgram_id|
+    #   puts "Datagram #{dgram_id} acknowledged"
+    # end
+    # ```
     def on_ack_datagram(&block : AckDatagramProc) : self
       @ack_datagram = block
       self
     end
 
+    # Registers a handler invoked when a sent datagram is declared lost.
+    #
+    # ```
+    # callbacks.on_lost_datagram do |conn, dgram_id|
+    #   puts "Datagram #{dgram_id} lost"
+    # end
+    # ```
     def on_lost_datagram(&block : LostDatagramProc) : self
       @lost_datagram = block
       self
     end
 
+    # Registers a custom random-bytes generator callback.
+    #
+    # ```
+    # callbacks.on_rand do |dest, ctx, usage|
+    #   Random::Secure.random_bytes(dest)
+    # end
+    # ```
     def on_rand(&block : RandProc) : self
       @rand = block
       self
     end
 
+    # Registers a handler to supply a new Connection ID and stateless reset token.
+    #
+    # ```
+    # callbacks.on_get_new_connection_id do |conn, cid, token, cidlen|
+    #   Random::Secure.random_bytes(cid.data[0, cidlen.to_i])
+    #   cid.datalen = cidlen
+    #   Random::Secure.random_bytes(token[0, 16])
+    #   0
+    # end
+    # ```
     def on_get_new_connection_id(&block : GetNewConnectionIdProc) : self
       @get_new_connection_id = block
       self
     end
 
+    # Registers a handler invoked when a retired local Connection ID can be removed.
+    #
+    # ```
+    # callbacks.on_remove_connection_id do |conn, cid|
+    #   puts "Removed CID #{cid}"
+    # end
+    # ```
     def on_remove_connection_id(&block : RemoveConnectionIdProc) : self
       @remove_connection_id = block
       self
     end
 
+    # Registers a handler invoked when the peer raises the local bidirectional stream limit.
+    #
+    # ```
+    # callbacks.on_extend_max_local_streams_bidi do |conn, max_streams|
+    #   puts "Can now open up to #{max_streams} bidi streams"
+    # end
+    # ```
     def on_extend_max_local_streams_bidi(&block : ExtendMaxStreamsProc) : self
       @extend_max_local_streams_bidi = block
       self
     end
 
+    # Registers a handler invoked when the peer raises the local unidirectional stream limit.
+    #
+    # ```
+    # callbacks.on_extend_max_local_streams_uni do |conn, max_streams|
+    #   puts "Can now open up to #{max_streams} uni streams"
+    # end
+    # ```
     def on_extend_max_local_streams_uni(&block : ExtendMaxStreamsProc) : self
       @extend_max_local_streams_uni = block
       self
     end
 
+    # Registers a handler invoked when the remote bidirectional stream limit is extended.
+    #
+    # ```
+    # callbacks.on_extend_max_remote_streams_bidi do |conn, max_streams|
+    #   puts "Remote bidi stream limit: #{max_streams}"
+    # end
+    # ```
     def on_extend_max_remote_streams_bidi(&block : ExtendMaxStreamsProc) : self
       @extend_max_remote_streams_bidi = block
       self
     end
 
+    # Registers a handler invoked when the remote unidirectional stream limit is extended.
+    #
+    # ```
+    # callbacks.on_extend_max_remote_streams_uni do |conn, max_streams|
+    #   puts "Remote uni stream limit: #{max_streams}"
+    # end
+    # ```
     def on_extend_max_remote_streams_uni(&block : ExtendMaxStreamsProc) : self
       @extend_max_remote_streams_uni = block
       self
     end
 
+    # Registers a handler invoked when a stream's send flow control window is extended.
+    #
+    # ```
+    # callbacks.on_extend_max_stream_data do |conn, stream_id, max_data, stream_user_data|
+    #   puts "Stream #{stream_id} max data extended to #{max_data}"
+    # end
+    # ```
     def on_extend_max_stream_data(&block : ExtendMaxStreamDataProc) : self
       @extend_max_stream_data = block
       self
     end
 
+    # Registers an optional handler invoked when path validation completes.
+    #
+    # ```
+    # callbacks.on_path_validation do |conn, flags, path, old_path, res|
+    #   puts "Path validation finished with result #{res}"
+    # end
+    # ```
     def on_path_validation(&block : PathValidationProc) : self
       @path_validation = block
       cb = @callbacks.value
@@ -214,6 +521,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when path validation begins.
+    #
+    # ```
+    # callbacks.on_begin_path_validation do |conn, path, old_path|
+    #   puts "Starting path validation"
+    # end
+    # ```
     def on_begin_path_validation(&block : BeginPathValidationProc) : self
       @begin_path_validation = block
       cb = @callbacks.value
@@ -222,6 +536,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when a Destination Connection ID changes status.
+    #
+    # ```
+    # callbacks.on_dcid_status do |conn, status_type, seq, cid, token|
+    #   puts "DCID seq=#{seq} cid=#{cid} status=#{status_type}"
+    # end
+    # ```
     def on_dcid_status(&block : DcidStatusProc) : self
       @dcid_status = block
       cb = @callbacks.value
@@ -230,6 +551,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when a `NEW_TOKEN` frame is received (client).
+    #
+    # ```
+    # callbacks.on_recv_new_token do |conn, token|
+    #   puts "Received #{token.size}-byte address validation token"
+    # end
+    # ```
     def on_recv_new_token(&block : RecvNewTokenProc) : self
       @recv_new_token = block
       cb = @callbacks.value
@@ -238,6 +566,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when a Version Negotiation packet is received.
+    #
+    # ```
+    # callbacks.on_recv_version_negotiation do |conn, hd, sv, nsv|
+    #   puts "Received version negotiation with #{nsv} versions"
+    # end
+    # ```
     def on_recv_version_negotiation(&block : RecvVersionNegotiationProc) : self
       @recv_version_negotiation = block
       cb = @callbacks.value
@@ -246,6 +581,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when a Stateless Reset packet is received.
+    #
+    # ```
+    # callbacks.on_recv_stateless_reset do |conn, sr|
+    #   puts "Received stateless reset"
+    # end
+    # ```
     def on_recv_stateless_reset(&block : RecvStatelessResetProc) : self
       @recv_stateless_reset = block
       cb = @callbacks.value
@@ -254,6 +596,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when a new RX packet protection key is installed.
+    #
+    # ```
+    # callbacks.on_recv_rx_key do |conn, level, crypto_ctx|
+    #   puts "Installed RX key for level #{level}"
+    # end
+    # ```
     def on_recv_rx_key(&block : RecvRxKeyProc) : self
       @recv_rx_key = block
       cb = @callbacks.value
@@ -262,6 +611,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when a new TX packet protection key is installed.
+    #
+    # ```
+    # callbacks.on_recv_tx_key do |conn, level, crypto_ctx|
+    #   puts "Installed TX key for level #{level}"
+    # end
+    # ```
     def on_recv_tx_key(&block : RecvTxKeyProc) : self
       @recv_tx_key = block
       cb = @callbacks.value
@@ -270,6 +626,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked to select a server preferred address (client).
+    #
+    # ```
+    # callbacks.on_select_preferred_addr do |conn, dest, ipv4, ipv6|
+    #   puts "Selecting preferred address"
+    # end
+    # ```
     def on_select_preferred_addr(&block : SelectPreferredAddrProc) : self
       @select_preferred_addr = block
       cb = @callbacks.value
@@ -278,6 +641,13 @@ module Ngtcp2
       self
     end
 
+    # Registers an optional handler invoked when the server rejects 0-RTT early data.
+    #
+    # ```
+    # callbacks.on_tls_early_data_rejected do |conn|
+    #   puts "Early data rejected; resending requests"
+    # end
+    # ```
     def on_tls_early_data_rejected(&block : TlsEarlyDataRejectedProc) : self
       @tls_early_data_rejected = block
       cb = @callbacks.value
@@ -286,17 +656,31 @@ module Ngtcp2
       self
     end
 
-    # Validate required callbacks before use
+    # Validates that required callbacks (such as `on_recv_stream_data`) are registered.
+    #
+    # Raises `ArgumentError` if a required callback is missing.
+    #
+    # ```
+    # callbacks.validate!
+    # ```
     def validate!
       raise ArgumentError.new("recv_stream_data callback is required") unless @recv_stream_data
     end
 
-    # Returns pointer to internal callbacks struct for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::Callbacks` struct for FFI integration.
+    #
+    # ```
+    # raw_ptr = callbacks.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::Callbacks)
       @callbacks
     end
 
-    # Returns the role this callbacks instance was created for
+    # Returns the `Role` (`Client` or `Server`) this `Callbacks` instance was created for.
+    #
+    # ```
+    # callbacks.role # => Ngtcp2::Callbacks::Role::Client
+    # ```
     getter role : Role
 
     # === Crypto callback direct references ===

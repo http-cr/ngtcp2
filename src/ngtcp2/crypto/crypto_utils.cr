@@ -205,12 +205,18 @@ module Ngtcp2
       LibCryptoOssl.ngtcp2_crypto_packet_protection_ivlen(aead).to_i32
     end
 
-    # Derive and install RX (decryption) key
+    # Derives and installs RX (decryption) keys for the given encryption *level*.
     #
-    # This derives keying material from a secret and installs it into
-    # the connection for receiving packets at the specified encryption level.
+    # Returns a tuple `{rx_secret, rx_key, rx_iv, rx_hp_key}`. Use this for custom
+    # TLS integrations that do not rely on the automatic OpenSSL callbacks.
     #
-    # Use this for custom TLS integration when not using the automatic callbacks.
+    # ```
+    # rx_secret, rx_key, rx_iv, rx_hp_key = Ngtcp2::CryptoUtils.derive_and_install_rx_key(
+    #   connection,
+    #   traffic_secret,
+    #   Ngtcp2::LibNgtcp2::EncryptionLevel::Application
+    # )
+    # ```
     def self.derive_and_install_rx_key(
       conn : Connection,
       secret : Bytes,
@@ -237,12 +243,18 @@ module Ngtcp2
       {rx_secret, rx_key, rx_iv, rx_hp_key}
     end
 
-    # Derive and install TX (encryption) key
+    # Derives and installs TX (encryption) keys for the given encryption *level*.
     #
-    # This derives keying material from a secret and installs it into
-    # the connection for sending packets at the specified encryption level.
+    # Returns a tuple `{tx_secret, tx_key, tx_iv, tx_hp_key}`. Use this for custom
+    # TLS integrations that do not rely on the automatic OpenSSL callbacks.
     #
-    # Use this for custom TLS integration when not using the automatic callbacks.
+    # ```
+    # tx_secret, tx_key, tx_iv, tx_hp_key = Ngtcp2::CryptoUtils.derive_and_install_tx_key(
+    #   connection,
+    #   traffic_secret,
+    #   Ngtcp2::LibNgtcp2::EncryptionLevel::Application
+    # )
+    # ```
     def self.derive_and_install_tx_key(
       conn : Connection,
       secret : Bytes,
@@ -324,10 +336,13 @@ module Ngtcp2
       LibCryptoOssl.ngtcp2_crypto_aead_ctx_free(aead_ctx)
     end
 
-    # Encrypt packet data using AEAD
+    # Encrypts *plaintext* into *dest* using the given AEAD algorithm, context, *nonce*, and *aad*.
     #
-    # For direct encryption control. Most applications should use the
-    # automatic encryption callbacks instead.
+    # Returns `0` on success or a non-zero error code on failure.
+    #
+    # ```
+    # rc = Ngtcp2::CryptoUtils.encrypt(dest, aead, aead_ctx, plaintext, nonce, aad)
+    # ```
     def self.encrypt(
       dest : Bytes,
       aead : Pointer(LibNgtcp2::CryptoAead),
@@ -350,10 +365,13 @@ module Ngtcp2
       result
     end
 
-    # Decrypt packet data using AEAD
+    # Decrypts *ciphertext* into *dest* using the given AEAD algorithm, context, *nonce*, and *aad*.
     #
-    # For direct decryption control. Most applications should use the
-    # automatic decryption callbacks instead.
+    # Returns `0` on success or a non-zero error code on failure.
+    #
+    # ```
+    # rc = Ngtcp2::CryptoUtils.decrypt(dest, aead, aead_ctx, ciphertext, nonce, aad)
+    # ```
     def self.decrypt(
       dest : Bytes,
       aead : Pointer(LibNgtcp2::CryptoAead),
@@ -376,10 +394,14 @@ module Ngtcp2
       result
     end
 
-    # Generate header protection mask
+    # Generates a 5-byte QUIC header protection mask into *dest* from *sample*.
     #
-    # For direct header protection control. Most applications should use
-    # the automatic header protection callbacks instead.
+    # Returns `0` on success or a non-zero error code on failure.
+    #
+    # ```
+    # mask = Bytes.new(5)
+    # rc = Ngtcp2::CryptoUtils.hp_mask(mask, hp, hp_ctx, sample)
+    # ```
     def self.hp_mask(
       dest : Bytes,
       hp : Pointer(LibNgtcp2::CryptoCipher),
@@ -395,13 +417,17 @@ module Ngtcp2
       result
     end
 
-    # Process incoming CRYPTO frame data
+    # Feeds incoming `CRYPTO` frame *data* at *encryption_level* into the TLS stack.
     #
-    # This reads TLS handshake data from CRYPTO frames and writes any
-    # response data. It preserves TLS-specific error codes.
+    # Returns `0` on success or a negative error code preserving TLS alert details.
     #
-    # Use this for custom TLS integration when you need TLS error details.
-    # Most applications should use `recv_crypto_data_cb` instead.
+    # ```
+    # rc = Ngtcp2::CryptoUtils.read_write_crypto_data(
+    #   connection,
+    #   Ngtcp2::LibNgtcp2::EncryptionLevel::Initial,
+    #   crypto_frame_bytes
+    # )
+    # ```
     def self.read_write_crypto_data(
       conn : Connection,
       encryption_level : LibNgtcp2::EncryptionLevel,
@@ -460,12 +486,16 @@ module Ngtcp2
       written.to_i32
     end
 
-    # Write a Retry packet (crypto version)
+    # Writes an encrypted QUIC Retry packet into *buffer* using the crypto backend.
     #
-    # This is an alternative to `Packet.write_retry` that uses the
-    # crypto library's retry packet generation.
+    # Returns the number of bytes written, or `nil` on error.
     #
-    # Returns the number of bytes written, or nil on error.
+    # ```
+    # buf = Bytes.new(1500)
+    # if written = Ngtcp2::CryptoUtils.write_retry(buf, 0x00000001_u32, dcid, scid, odcid, token)
+    #   socket.send(buf[0, written])
+    # end
+    # ```
     def self.write_retry(
       buffer : Bytes,
       version : UInt32,

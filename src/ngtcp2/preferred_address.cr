@@ -64,19 +64,39 @@ module Ngtcp2
   # ```
   class PreferredAddress
     # The connection ID to use when migrating to the preferred address.
+    #
+    # ```
+    # pref.cid # => Ngtcp2::ConnectionID
+    # ```
     getter cid : ConnectionID
 
-    # The preferred IPv4 address and port, or nil if not provided.
+    # The preferred IPv4 address and port, or `nil` if not provided.
+    #
+    # ```
+    # if ipv4 = pref.ipv4
+    #   puts "IPv4 preferred address: #{ipv4}"
+    # end
+    # ```
     getter ipv4 : Socket::IPAddress?
 
-    # The preferred IPv6 address and port, or nil if not provided.
+    # The preferred IPv6 address and port, or `nil` if not provided.
+    #
+    # ```
+    # if ipv6 = pref.ipv6
+    #   puts "IPv6 preferred address: #{ipv6}"
+    # end
+    # ```
     getter ipv6 : Socket::IPAddress?
 
     # The 16-byte stateless reset token for the preferred address.
     # This allows the server to reset the connection without state.
+    #
+    # ```
+    # pref.stateless_reset_token.size # => 16
+    # ```
     getter stateless_reset_token : Bytes
 
-    # Creates a new PreferredAddress with the specified parameters.
+    # Creates a new `PreferredAddress` with the specified parameters.
     #
     # At least one of `ipv4` or `ipv6` should be provided, though both can be
     # specified to support dual-stack clients. The client will choose which
@@ -88,6 +108,14 @@ module Ngtcp2
     # - `stateless_reset_token` - Must be exactly 16 random bytes
     #
     # Raises `ArgumentError` if the stateless reset token is not 16 bytes.
+    #
+    # ```
+    # pref = Ngtcp2::PreferredAddress.new(
+    #   cid: Ngtcp2::ConnectionID.random,
+    #   ipv4: Socket::IPAddress.new("192.0.2.1", 4433),
+    #   stateless_reset_token: Random::Secure.random_bytes(16)
+    # )
+    # ```
     def initialize(
       @cid : ConnectionID,
       @ipv4 : Socket::IPAddress? = nil,
@@ -97,9 +125,13 @@ module Ngtcp2
       raise ArgumentError.new("Stateless reset token must be 16 bytes") unless @stateless_reset_token.size == 16
     end
 
-    # Converts to the low-level LibNgtcp2::PreferredAddr structure.
+    # Converts to the low-level `LibNgtcp2::PreferredAddr` structure.
     #
     # This is used internally when setting transport parameters.
+    #
+    # ```
+    # lib_addr = pref.to_lib
+    # ```
     def to_lib : LibNgtcp2::PreferredAddr
       pref_addr = LibNgtcp2::PreferredAddr.new
       pref_addr.cid = @cid.to_unsafe.value

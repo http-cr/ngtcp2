@@ -1,36 +1,131 @@
 module Ngtcp2
-  # Packet utilities for encoding and decoding QUIC packets
+  # Packet utilities for encoding and decoding QUIC packets.
   #
   # This module provides methods for generating special QUIC packets
   # used for server-side connection management without maintaining state,
   # as well as methods for decoding packet headers.
+  #
+  # ```
+  # if vcid = Ngtcp2::Packet.decode_version_cid(raw_udp_packet)
+  #   puts "Version: 0x#{vcid.version.to_s(16)}, DCID: #{vcid.dcid.hexstring}"
+  # end
+  # ```
   module Packet
-    # Decoded version and connection ID information from a packet
+    # Decoded version and connection ID information from a packet.
     #
-    # This is returned by `decode_version_cid` and contains the
-    # QUIC version and connection IDs extracted from a packet.
+    # Returned by `Packet.decode_version_cid`, containing the QUIC version
+    # and destination/source connection IDs extracted from a raw packet.
+    #
+    # ```
+    # if vcid = Ngtcp2::Packet.decode_version_cid(raw_packet)
+    #   puts "version=0x#{vcid.version.to_s(16)} dcid=#{vcid.dcid.hexstring}"
+    # end
+    # ```
     class VersionCID
+      # QUIC version field from the packet header (`0` for short header packets).
+      #
+      # ```
+      # vcid.version # => 0x00000001_u32
+      # ```
       getter version : UInt32
+
+      # Destination Connection ID bytes extracted from the packet.
+      #
+      # ```
+      # vcid.dcid.hexstring
+      # ```
       getter dcid : Bytes
+
+      # Source Connection ID bytes extracted from the packet (empty for short headers).
+      #
+      # ```
+      # vcid.scid.hexstring
+      # ```
       getter scid : Bytes
 
+      # Creates a `VersionCID` with the decoded *version*, *dcid*, and *scid*.
+      #
+      # ```
+      # vcid = Ngtcp2::Packet::VersionCID.new(0x00000001_u32, Bytes[1, 2], Bytes[3, 4])
+      # ```
       def initialize(@version : UInt32, @dcid : Bytes, @scid : Bytes)
       end
     end
 
-    # Decoded packet header information
+    # Decoded packet header information.
     #
-    # This is returned by `decode_header_long` and `decode_header_short`
-    # and contains the full packet header information.
+    # Returned by `Packet.decode_header_long` and `Packet.decode_header_short`,
+    # exposing the parsed QUIC packet header fields.
+    #
+    # ```
+    # if result = Ngtcp2::Packet.decode_header_long(raw_packet)
+    #   header, consumed = result
+    #   puts "type=#{header.type} version=0x#{header.version.to_s(16)} (#{consumed} bytes)"
+    # end
+    # ```
     class Header
+      # Destination Connection ID from the packet header.
+      #
+      # ```
+      # header.dcid.to_hex
+      # ```
       getter dcid : ConnectionID
+
+      # Source Connection ID from a long header packet, or `nil` for short headers.
+      #
+      # ```
+      # header.scid.try(&.to_hex)
+      # ```
       getter scid : ConnectionID?
+
+      # Decoded packet number.
+      #
+      # ```
+      # header.packet_number
+      # ```
       getter packet_number : Int64
+
+      # Address validation token present in Initial packets, or `nil` if absent.
+      #
+      # ```
+      # header.token
+      # ```
       getter token : Bytes?
+
+      # QUIC version number (`0` for short header packets).
+      #
+      # ```
+      # header.version
+      # ```
       getter version : UInt32
+
+      # QUIC packet type byte.
+      #
+      # ```
+      # header.type
+      # ```
       getter type : UInt8
+
+      # Packet header flags bitfield.
+      #
+      # ```
+      # header.flags
+      # ```
       getter flags : UInt8
 
+      # Creates a `Header` with decoded QUIC packet header fields.
+      #
+      # ```
+      # header = Ngtcp2::Packet::Header.new(
+      #   dcid: dcid,
+      #   scid: scid,
+      #   packet_number: 0_i64,
+      #   token: nil,
+      #   version: 0x00000001_u32,
+      #   type: 0_u8,
+      #   flags: 0_u8
+      # )
+      # ```
       def initialize(
         @dcid : ConnectionID,
         @scid : ConnectionID?,

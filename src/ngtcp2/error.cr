@@ -153,12 +153,30 @@ module Ngtcp2
   #   puts "Transport error code: 0x#{transport_error.to_s(16)}"
   # ```
   class Error < Exception
-    # The numeric ngtcp2 error code
+    # The numeric ngtcp2 error code.
+    #
+    # ```
+    # error = Ngtcp2::Error.new(-201)
+    # error.code # => -201
+    # ```
     getter code : Int32
 
-    # The human-readable error string from ngtcp2
+    # The human-readable error string returned by `ngtcp2_strerror`.
+    #
+    # ```
+    # error = Ngtcp2::Error.new(-201)
+    # error.error_string # => "ERR_INVALID_ARGUMENT"
+    # ```
     getter error_string : String
 
+    # Creates a new `Error` for the given ngtcp2 error *code* and optional *message*.
+    #
+    # If *message* is omitted, the human-readable string from `ngtcp2_strerror` is used.
+    #
+    # ```
+    # error = Ngtcp2::Error.new(-201, "Invalid QUIC argument")
+    # error.message # => "Invalid QUIC argument"
+    # ```
     def initialize(@code : Int32, message : String? = nil)
       @error_string = String.new(LibNgtcp2.ngtcp2_strerror(@code))
       super(message || @error_string)
@@ -299,7 +317,21 @@ module Ngtcp2
   # ```
   class ProtocolError < Error; end
 
-  # Helper to raise appropriate error based on return code
+  # Inspects an ngtcp2 return *code* and raises a typed `Ngtcp2::Error` subclass if negative.
+  #
+  # Non-negative return codes indicate success and return `nil`. Negative codes are
+  # mapped to `FlowControlError`, `StreamError`, `CryptoError`, `ProtocolError`, or
+  # the base `Error` class.
+  #
+  # ```
+  # Ngtcp2.check_error(0) # => nil
+  #
+  # begin
+  #   Ngtcp2.check_error(-201, "Failed to configure connection")
+  # rescue ex : Ngtcp2::Error
+  #   puts ex.message
+  # end
+  # ```
   def self.check_error(code : Int32, message : String? = nil)
     return if code >= 0
 

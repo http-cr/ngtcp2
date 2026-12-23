@@ -1,8 +1,14 @@
 module Ngtcp2
-  # Crystal wrapper for ngtcp2_path_storage providing safe path initialization
+  # Crystal wrapper for `ngtcp2_path_storage` providing safe path initialization.
   #
-  # This wrapper provides a Crystal-friendly interface to ngtcp2 path storage
-  # which represents the local and remote network addresses for a QUIC connection.
+  # This wrapper provides a Crystal-friendly interface to ngtcp2 path storage,
+  # which owns the local and remote network address buffers for a QUIC path.
+  #
+  # ```
+  # local = Socket::IPAddress.new("127.0.0.1", 8080)
+  # remote = Socket::IPAddress.new("127.0.0.1", 4433)
+  # path = Ngtcp2::PathStorage.new(local, remote)
+  # ```
   class PathStorage
     @storage : LibNgtcp2::PathStorage
 
@@ -85,16 +91,26 @@ module Ngtcp2
       Socket::IPAddress.from(addrinfo.ip_address, addrinfo.size)
     end
 
-    # Returns a pointer to the embedded path structure
+    # Returns a pointer to the embedded `LibNgtcp2::Path` structure.
     #
     # The path pointer is used by ngtcp2 for most connection operations.
+    #
+    # ```
+    # path = Ngtcp2::PathStorage.from_host("127.0.0.1", 8080, "127.0.0.1", 4433)
+    # path_ptr = path.path
+    # ```
     def path : Pointer(LibNgtcp2::Path)
       pointerof(@storage).as(Pointer(LibNgtcp2::Path))
     end
 
-    # Returns pointer for FFI integration
+    # Returns a pointer to the underlying `LibNgtcp2::PathStorage` for FFI integration.
     #
-    # This allows PathStorage to be passed directly to ngtcp2 functions.
+    # This allows `PathStorage` to be passed directly to ngtcp2 functions.
+    #
+    # ```
+    # path = Ngtcp2::PathStorage.from_host("127.0.0.1", 8080, "127.0.0.1", 4433)
+    # storage_ptr = path.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::PathStorage)
       pointerof(@storage)
     end

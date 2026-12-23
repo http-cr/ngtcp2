@@ -1,11 +1,24 @@
 require "log"
 
 module Ngtcp2
-  # Crystal wrapper for ngtcp2 connection handle
+  # Crystal wrapper for an `ngtcp2_conn` QUIC connection handle.
   #
-  # This wrapper provides a Crystal-friendly interface to ngtcp2 connection operations,
-  # eliminating the need for manual pointer casting throughout the codebase.
+  # Manages the lifecycle, packet I/O, streams, path migration, flow control,
+  # and TLS integration for both client and server QUIC connections.
+  #
+  # ```
+  # connection = Ngtcp2::Connection.client_new(
+  #   dcid: dcid,
+  #   scid: scid,
+  #   path: path.path,
+  #   version: 0x00000001_u32,
+  #   callbacks: callbacks,
+  #   settings: settings,
+  #   transport_params: params
+  # )
+  # ```
   class Connection
+    # Logger for `Ngtcp2::Connection` events.
     Log = ::Log.for(self)
 
     private enum Mode
@@ -64,17 +77,34 @@ module Ngtcp2
       Log.info { "Created #{mode.to_s.downcase} connection (dcid=#{dcid}, scid=#{scid})" }
     end
 
-    # Factory method to create from a void pointer handle
+    # Wraps a raw `ngtcp2_conn*` handle in a non-owning `Connection` instance.
     #
-    # Note: This creates a lightweight wrapper without user_data.
-    # Use client_new/server_new for full connection creation.
+    # Used internally by callback dispatchers. Use `.client_new` or `.server_new`
+    # when creating a new QUIC connection.
+    #
+    # ```
+    # conn = Ngtcp2::Connection.from_handle(raw_conn_ptr)
+    # ```
     def self.from_handle(handle : Pointer(Void)) : Connection
       new(handle.as(Pointer(LibNgtcp2::Conn)), Pointer(Void).null)
     end
 
-    # Create a new client connection
+    # Creates a new client QUIC `Connection`.
     #
-    # This wraps ngtcp2_conn_client_new_versioned with all required parameters.
+    # Wraps `ngtcp2_conn_client_new_versioned` with the given connection IDs,
+    # network *path*, QUIC *version*, *callbacks*, *settings*, and *transport_params*.
+    #
+    # ```
+    # conn = Ngtcp2::Connection.client_new(
+    #   dcid: dcid,
+    #   scid: scid,
+    #   path: path.path,
+    #   version: 0x00000001_u32,
+    #   callbacks: callbacks,
+    #   settings: settings,
+    #   transport_params: params
+    # )
+    # ```
     def self.client_new(
       dcid : ConnectionID,
       scid : ConnectionID,
@@ -87,9 +117,22 @@ module Ngtcp2
       new(Mode::Client, dcid, scid, path, version, callbacks, settings, transport_params)
     end
 
-    # Create a new server connection
+    # Creates a new server QUIC `Connection`.
     #
-    # This wraps ngtcp2_conn_server_new_versioned with all required parameters.
+    # Wraps `ngtcp2_conn_server_new_versioned` with the given connection IDs,
+    # network *path*, QUIC *version*, *callbacks*, *settings*, and *transport_params*.
+    #
+    # ```
+    # conn = Ngtcp2::Connection.server_new(
+    #   dcid: dcid,
+    #   scid: scid,
+    #   path: path.path,
+    #   version: 0x00000001_u32,
+    #   callbacks: callbacks,
+    #   settings: settings,
+    #   transport_params: params
+    # )
+    # ```
     def self.server_new(
       dcid : ConnectionID,
       scid : ConnectionID,
@@ -102,7 +145,13 @@ module Ngtcp2
       new(Mode::Server, dcid, scid, path, version, callbacks, settings, transport_params)
     end
 
-    # Destroy the connection and free resources
+    # Destroys the underlying `ngtcp2_conn` and releases its resources.
+    #
+    # Safe to call multiple times; no-op for non-owning wrappers created via `.from_handle`.
+    #
+    # ```
+    # connection.destroy
+    # ```
     def destroy
       return if @handle.null?
       return unless @owns_handle # Only destroy if we own the handle
@@ -111,34 +160,62 @@ module Ngtcp2
       @handle = Pointer(LibNgtcp2::Conn).null
     end
 
-    # Finalize method called by GC to clean up resources
+    # Releases the underlying `ngtcp2_conn` on garbage collection if `destroy` was not called.
+    #
+    # ```
+    # # Invoked automatically by the GC; prefer calling `destroy` explicitly.
+    # connection.destroy
+    # ```
     def finalize
       destroy
     end
 
-    # Check if the connection has been destroyed
+    # Returns `true` if `destroy` has already been called on this connection.
+    #
+    # ```
+    # connection.destroy
+    # connection.destroyed? # => true
+    # ```
     def destroyed? : Bool
       @handle.null?
     end
 
     # Connection State Queries
 
-    # Check if handshake has completed
+    # Returns `true` if the QUIC/TLS handshake has completed.
+    #
+    # ```
+    # if connection.handshake_completed?
+    #   stream = connection.open_bidi_stream
+    # end
+    # ```
     def handshake_completed? : Bool
       LibNgtcp2.ngtcp2_conn_get_handshake_completed(@handle) != 0
     end
 
-    # Check if connection is in closing period
+    # Returns `true` if the connection has entered the closing period (RFC 9000 Section 10.2.1).
+    #
+    # ```
+    # break if connection.in_closing_period?
+    # ```
     def in_closing_period? : Bool
       LibNgtcp2.ngtcp2_conn_in_closing_period(@handle) != 0
     end
 
-    # Check if connection is in draining period
+    # Returns `true` if the connection has entered the draining period (RFC 9000 Section 10.2.2).
+    #
+    # ```
+    # break if connection.in_draining_period?
+    # ```
     def in_draining_period? : Bool
       LibNgtcp2.ngtcp2_conn_in_draining_period(@handle) != 0
     end
 
-    # Check if this is a server connection
+    # Returns `true` if this connection was created as a QUIC server.
+    #
+    # ```
+    # connection.server? # => false (for client connections)
+    # ```
     def server? : Bool
       LibNgtcp2.ngtcp2_conn_is_server(@handle) != 0
     end
@@ -168,10 +245,11 @@ module Ngtcp2
       ptr.null? ? LibNgtcp2::CcErr.new : ptr.value
     end
 
-    # Returns the raw connection pointer for FFI integration
+    # Returns the raw `Pointer(LibNgtcp2::Conn)` handle for FFI integration.
     #
-    # This allows Connection to be passed directly to ngtcp2 functions that
-    # haven't been wrapped yet.
+    # ```
+    # raw_conn = connection.to_unsafe
+    # ```
     def to_unsafe : Pointer(LibNgtcp2::Conn)
       @handle
     end

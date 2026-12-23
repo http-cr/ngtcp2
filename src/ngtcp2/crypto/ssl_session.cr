@@ -23,23 +23,32 @@ module Ngtcp2
   # ssl.session = restored
   # ```
   class SSLSession
+    # Logger for `Ngtcp2::SSLSession` events.
     Log = ::Log.for(self)
 
     @handle : Void*
     @freed : Bool = false
 
-    # Create from raw SSL_SESSION handle (takes ownership)
+    # Wraps a raw OpenSSL `SSL_SESSION*` handle, taking ownership so it is freed
+    # on `free` or garbage collection.
     #
-    # The SSLSession takes ownership of the handle and will free it
-    # when garbage collected.
+    # Raises `ArgumentError` if *handle* is null.
+    #
+    # ```
+    # session = Ngtcp2::SSLSession.new(raw_ssl_session_ptr)
+    # ```
     def initialize(@handle : Void*)
       raise ArgumentError.new("Null session handle") if @handle.null?
       Log.trace { "Created SSLSession wrapper" }
     end
 
-    # Deserialize from DER-encoded bytes
+    # Deserializes an `SSLSession` from DER-encoded bytes, returning `nil` if invalid.
     #
-    # Returns nil if deserialization fails or data is invalid.
+    # ```
+    # if session = Ngtcp2::SSLSession.from_bytes(saved_bytes)
+    #   ssl.session = session
+    # end
+    # ```
     def self.from_bytes(data : Bytes) : SSLSession?
       return nil if data.empty?
 
@@ -52,9 +61,11 @@ module Ngtcp2
       new(handle)
     end
 
-    # Serialize to DER-encoded bytes
+    # Serializes this session to DER-encoded bytes (returns empty `Bytes` on failure).
     #
-    # Returns empty Bytes if serialization fails.
+    # ```
+    # der_bytes = session.to_bytes
+    # ```
     def to_bytes : Bytes
       # First call gets length
       len = LibSSLExt.i2d_SSL_SESSION(@handle, nil)
@@ -69,10 +80,11 @@ module Ngtcp2
       buffer
     end
 
-    # Duplicate with incremented reference count
+    # Duplicates this `SSLSession` by incrementing OpenSSL's reference count.
     #
-    # Creates a new SSLSession pointing to the same underlying SSL_SESSION
-    # with an incremented reference count.
+    # ```
+    # copy = session.dup
+    # ```
     def dup : SSLSession
       result = LibSSLExt.SSL_SESSION_up_ref(@handle)
       raise "Failed to increment session reference" if result != 1
@@ -80,21 +92,30 @@ module Ngtcp2
       SSLSession.new(@handle)
     end
 
-    # Get raw handle for FFI calls
+    # Returns the underlying `SSL_SESSION*` pointer for FFI calls.
     #
-    # Returns the underlying SSL_SESSION pointer.
+    # ```
+    # raw_ptr = session.to_unsafe
+    # ```
     def to_unsafe : Void*
       @handle
     end
 
-    # Check if the session has been freed
+    # Returns `true` if `free` has already been called on this session.
+    #
+    # ```
+    # session.free
+    # session.freed? # => true
+    # ```
     def freed? : Bool
       @freed
     end
 
-    # Free the SSL_SESSION
+    # Frees the underlying OpenSSL `SSL_SESSION` (safe to call multiple times).
     #
-    # Safe to call multiple times (idempotent).
+    # ```
+    # session.free
+    # ```
     def free : Nil
       return if @freed
       Log.trace { "Freeing SSLSession" }
@@ -102,7 +123,12 @@ module Ngtcp2
       @freed = true
     end
 
-    # Finalize on garbage collection
+    # Releases the underlying OpenSSL `SSL_SESSION` on garbage collection.
+    #
+    # ```
+    # # Invoked automatically by the GC; prefer calling `free` explicitly.
+    # session.free
+    # ```
     def finalize
       free
     end

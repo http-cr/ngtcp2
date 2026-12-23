@@ -1,8 +1,4 @@
 module Ngtcp2
-  # Wrapper for ngtcp2_crypto_conn_ref
-  #
-  # Manages the connection reference used by the crypto layer to access
-  # the ngtcp2 connection handle from SSL callbacks.
   # :nodoc:
   class CryptoConnRef
     @ref : LibCryptoOssl::CryptoConnRef
