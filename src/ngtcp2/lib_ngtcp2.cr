@@ -27,6 +27,9 @@ module Ngtcp2
     NGTCP2_CALLBACKS_VERSION                  = NGTCP2_CALLBACKS_V2
     NGTCP2_PKT_INFO_V1                        = 1
     NGTCP2_PKT_INFO_VERSION                   = NGTCP2_PKT_INFO_V1
+    NGTCP2_CONN_INFO_V1                       = 1
+    NGTCP2_CONN_INFO_V2                       = 2
+    NGTCP2_CONN_INFO_VERSION                  = NGTCP2_CONN_INFO_V2
     NGTCP2_DEFAULT_MAX_RECV_UDP_PAYLOAD_SIZE  =      65527_u32
     NGTCP2_DEFAULT_ACK_DELAY_EXPONENT         =          3_u32
     NGTCP2_DEFAULT_ACTIVE_CONNECTION_ID_LIMIT =          2_u32
@@ -448,8 +451,15 @@ module Ngtcp2
       cwnd : UInt64
       ssthresh : UInt64
       bytes_in_flight : UInt64
-      max_tx_udp_payload_size : UInt64
+      # NGTCP2_CONN_INFO_V2 fields (ngtcp2 >= 1.16.0)
+      pkt_sent : UInt64
+      bytes_sent : UInt64
+      pkt_recv : UInt64
+      bytes_recv : UInt64
+      pkt_lost : UInt64
       bytes_lost : UInt64
+      ping_recv : UInt64
+      pkt_discarded : UInt64
     end
 
     struct CidToken

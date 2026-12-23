@@ -225,13 +225,13 @@ module Ngtcp2
     # params.max_ack_delay(25.milliseconds)
     # ```
     def max_ack_delay(duration : Time::Span) : self
-      @params.max_ack_delay = duration.total_milliseconds.to_u64
+      @params.max_ack_delay = duration.total_nanoseconds.to_u64
       self
     end
 
     # Get the maximum ACK delay
     def max_ack_delay : Time::Span
-      Time::Span.new(milliseconds: @params.max_ack_delay.to_i64)
+      Time::Span.new(nanoseconds: @params.max_ack_delay.to_i64)
     end
 
     # Set whether to disable active migration

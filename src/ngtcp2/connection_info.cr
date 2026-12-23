@@ -40,17 +40,7 @@ module Ngtcp2
     #
     # This is typically populated by calling `Connection#get_conn_info`.
     def initialize
-      @conn_info = LibNgtcp2::ConnInfo.new(
-        latest_rtt: 0_u64,
-        min_rtt: 0_u64,
-        smoothed_rtt: 0_u64,
-        rttvar: 0_u64,
-        cwnd: 0_u64,
-        ssthresh: 0_u64,
-        bytes_in_flight: 0_u64,
-        max_tx_udp_payload_size: 0_u64,
-        bytes_lost: 0_u64
-      )
+      @conn_info = LibNgtcp2::ConnInfo.new
     end
 
     # Returns the most recent RTT (Round-Trip Time) measurement.
@@ -115,22 +105,36 @@ module Ngtcp2
       @conn_info.bytes_in_flight
     end
 
-    # Returns the maximum UDP payload size for transmission in bytes.
-    #
-    # This is determined by PMTU (Path MTU) discovery and represents the
-    # largest packet that can be sent without fragmentation. Typical values
-    # are 1200-1500 bytes depending on network path.
-    def max_tx_udp_payload_size : UInt64
-      @conn_info.max_tx_udp_payload_size
+    def pkt_sent : UInt64
+      @conn_info.pkt_sent
     end
 
-    # Returns the total number of bytes lost during the connection.
-    #
-    # This includes all data that was sent but deemed lost due to timeout
-    # or explicit congestion signals. High values indicate poor network
-    # conditions or congestion.
+    def bytes_sent : UInt64
+      @conn_info.bytes_sent
+    end
+
+    def pkt_recv : UInt64
+      @conn_info.pkt_recv
+    end
+
+    def bytes_recv : UInt64
+      @conn_info.bytes_recv
+    end
+
+    def pkt_lost : UInt64
+      @conn_info.pkt_lost
+    end
+
     def bytes_lost : UInt64
       @conn_info.bytes_lost
+    end
+
+    def ping_recv : UInt64
+      @conn_info.ping_recv
+    end
+
+    def pkt_discarded : UInt64
+      @conn_info.pkt_discarded
     end
 
     # Returns the raw conn info pointer for FFI integration.

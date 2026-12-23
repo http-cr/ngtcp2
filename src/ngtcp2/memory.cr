@@ -1,3 +1,4 @@
+require "log"
 module Ngtcp2
   # :nodoc:
   module Memory

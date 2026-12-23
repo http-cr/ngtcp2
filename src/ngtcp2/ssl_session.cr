@@ -1,3 +1,4 @@
+require "log"
 require "./lib_ssl_ext"
 
 module Ngtcp2

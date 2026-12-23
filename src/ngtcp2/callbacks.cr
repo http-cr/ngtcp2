@@ -1,3 +1,5 @@
+require "log"
+
 module Ngtcp2
   # Consolidated FFI callback wrapper for ngtcp2.
   #
@@ -206,51 +208,81 @@ module Ngtcp2
 
     def on_path_validation(&block : PathValidationProc) : self
       @path_validation = block
+      cb = @callbacks.value
+      cb.path_validation = @@path_validation_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_begin_path_validation(&block : BeginPathValidationProc) : self
       @begin_path_validation = block
+      cb = @callbacks.value
+      cb.begin_path_validation = @@begin_path_validation_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_dcid_status(&block : DcidStatusProc) : self
       @dcid_status = block
+      cb = @callbacks.value
+      cb.dcid_status = @@dcid_status_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_recv_new_token(&block : RecvNewTokenProc) : self
       @recv_new_token = block
+      cb = @callbacks.value
+      cb.recv_new_token = @@recv_new_token_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_recv_version_negotiation(&block : RecvVersionNegotiationProc) : self
       @recv_version_negotiation = block
+      cb = @callbacks.value
+      cb.recv_version_negotiation = @@recv_version_negotiation_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_recv_stateless_reset(&block : RecvStatelessResetProc) : self
       @recv_stateless_reset = block
+      cb = @callbacks.value
+      cb.recv_stateless_reset = @@recv_stateless_reset_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_recv_rx_key(&block : RecvRxKeyProc) : self
       @recv_rx_key = block
+      cb = @callbacks.value
+      cb.recv_rx_key = @@recv_rx_key_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_recv_tx_key(&block : RecvTxKeyProc) : self
       @recv_tx_key = block
+      cb = @callbacks.value
+      cb.recv_tx_key = @@recv_tx_key_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_select_preferred_addr(&block : SelectPreferredAddrProc) : self
       @select_preferred_addr = block
+      cb = @callbacks.value
+      cb.select_preferred_addr = @@select_preferred_addr_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
     def on_tls_early_data_rejected(&block : TlsEarlyDataRejectedProc) : self
       @tls_early_data_rejected = block
+      cb = @callbacks.value
+      cb.tls_early_data_rejected = @@tls_early_data_rejected_cb.pointer.as(Void*)
+      @callbacks.value = cb
       self
     end
 
@@ -282,15 +314,13 @@ module Ngtcp2
     }
 
     @@recv_stream_data_cb = ->(conn : Pointer(LibNgtcp2::Conn), flags : UInt32, stream_id : Int64, offset : UInt64, data : UInt8*, datalen : LibC::SizeT, user_data : Void*, stream_user_data : Void*) : Int32 {
-      Log.info { "🟢 ngtcp2: recv_stream_data callback invoked! stream_id=#{stream_id}, datalen=#{datalen}, flags=#{flags}" }
       dispatch_to(user_data) do |callbacks|
         if proc = callbacks.@recv_stream_data
           connection = wrap_connection(conn)
-          bytes = Bytes.new(datalen.to_i)
-          datalen.to_i.times { |i| bytes[i] = data[i] }
+          len = datalen.to_i
+          bytes = Bytes.new(len)
+          bytes.copy_from(data, len) if len > 0
           proc.call(connection, flags, stream_id, offset, bytes, stream_user_data)
-        else
-          Log.warn { "🟢 ngtcp2: recv_stream_data proc not set!" }
         end
       end
     }

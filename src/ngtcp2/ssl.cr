@@ -1,3 +1,4 @@
+require "log"
 require "openssl"
 require "./ssl_session"
 
@@ -194,6 +195,8 @@ module Ngtcp2
     def destroy : Nil
       return if @destroyed
       Log.debug { "Destroying SSL (mode=#{@mode})" }
+      # Clear app_data before SSL_free per ngtcp2_crypto_ossl.h
+      LibSSLExt.SSL_set_ex_data(@handle, 0, Pointer(Void).null)
       LibSSL.ssl_free(@handle)
       @destroyed = true
     end

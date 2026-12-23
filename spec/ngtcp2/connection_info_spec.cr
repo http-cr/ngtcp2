@@ -12,8 +12,14 @@ describe Ngtcp2::ConnectionInfo do
       info.cwnd.should eq(0)
       info.ssthresh.should eq(0)
       info.bytes_in_flight.should eq(0)
-      info.max_tx_udp_payload_size.should eq(0)
+      info.pkt_sent.should eq(0)
+      info.bytes_sent.should eq(0)
+      info.pkt_recv.should eq(0)
+      info.bytes_recv.should eq(0)
+      info.pkt_lost.should eq(0)
       info.bytes_lost.should eq(0)
+      info.ping_recv.should eq(0)
+      info.pkt_discarded.should eq(0)
     end
   end
 
@@ -109,16 +115,13 @@ describe Ngtcp2::ConnectionInfo do
     end
   end
 
-  describe "#max_tx_udp_payload_size" do
-    it "returns max TX UDP payload size in bytes" do
+  describe "#pkt_sent and #bytes_sent" do
+    it "returns packet and byte counts" do
       info = Ngtcp2::ConnectionInfo.new
-      info.to_unsafe.value.max_tx_udp_payload_size = 1200_u64
-      info.max_tx_udp_payload_size.should eq(1200)
-    end
-
-    it "returns 0 when not set" do
-      info = Ngtcp2::ConnectionInfo.new
-      info.max_tx_udp_payload_size.should eq(0)
+      info.to_unsafe.value.pkt_sent = 42_u64
+      info.to_unsafe.value.bytes_sent = 12000_u64
+      info.pkt_sent.should eq(42)
+      info.bytes_sent.should eq(12000)
     end
   end
 

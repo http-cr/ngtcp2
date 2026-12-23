@@ -1,3 +1,5 @@
+require "log"
+
 module Ngtcp2
   # Crystal wrapper for ngtcp2 connection handle
   #
@@ -730,18 +732,13 @@ module Ngtcp2
     # Get connection statistics
     def connection_info : ConnectionInfo
       info = ConnectionInfo.new
-      LibNgtcp2.ngtcp2_conn_get_conn_info_versioned(@handle, 0, info.to_unsafe)
+      LibNgtcp2.ngtcp2_conn_get_conn_info_versioned(@handle, LibNgtcp2::NGTCP2_CONN_INFO_VERSION, info.to_unsafe)
       info
     end
 
     # Get client chosen version
     def client_chosen_version : UInt32
       LibNgtcp2.ngtcp2_conn_get_client_chosen_version(@handle)
-    end
-
-    # Get negotiated version
-    def negotiated_version : UInt32
-      LibNgtcp2.ngtcp2_conn_get_negotiated_version(@handle)
     end
 
     # Get the local transport parameters
@@ -1139,9 +1136,8 @@ module Ngtcp2
     # end
     # ```
     def connection_close_error : LibNgtcp2::CcErr
-      ccerr = LibNgtcp2::CcErr.new
-      LibNgtcp2.ngtcp2_conn_get_ccerr(@handle, pointerof(ccerr))
-      ccerr
+      ptr = LibNgtcp2.ngtcp2_conn_get_ccerr(@handle)
+      ptr.null? ? LibNgtcp2::CcErr.new : ptr.value
     end
 
     # Get the send quantum

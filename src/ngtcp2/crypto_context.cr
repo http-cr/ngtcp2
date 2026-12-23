@@ -1,3 +1,4 @@
+require "log"
 require "./session"
 require "./ssl"
 require "./crypto_conn_ref"
@@ -60,17 +61,23 @@ module Ngtcp2
       new(ssl_ctx, SSL::Mode::Server, nil)
     end
 
+    @@ossl_initialized = false
+
     private def initialize(ssl_ctx : OpenSSL::SSL::Context, mode : SSL::Mode, hostname : String?)
-      Log.info { "Creating crypto context (mode=#{mode}, hostname=#{hostname.inspect})" }
+      unless @@ossl_initialized
+        LibCryptoOssl.ngtcp2_crypto_ossl_init
+        @@ossl_initialized = true
+      end
+      Log.debug { "Creating crypto context (mode=#{mode}, hostname=#{hostname.inspect})" }
 
       # 1. Create CryptoConnRef internally
       @crypto_conn_ref = CryptoConnRef.new
 
-      # 2. Create ngtcp2_crypto_ossl_ctx
+      # 2. Create ngtcp2_crypto_ossl_ctx (2nd arg is SSL*, passed as null then set via ctx_set_ssl)
       @handle = uninitialized Pointer(LibCryptoOssl::CryptoOsslCtx)
       result = LibCryptoOssl.ngtcp2_crypto_ossl_ctx_new(
         pointerof(@handle),
-        @crypto_conn_ref.to_unsafe.as(Void*)
+        Pointer(Void).null
       )
       Ngtcp2.check_error(result, "Failed to create crypto context") if result != 0
 
