@@ -162,6 +162,18 @@ describe Ngtcp2::ConnectionID do
     end
   end
 
+  describe "#data" do
+    it "mutates underlying CID bytes in place" do
+      cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02, 0x03, 0x04])
+      cid.data[0] = 0xAA_u8
+      cid.data[3] = 0xBB_u8
+
+      cid.to_bytes.should eq(Bytes[0xAA, 0x02, 0x03, 0xBB])
+      cid.to_unsafe.value.data[0].should eq(0xAA)
+      cid.to_unsafe.value.data[3].should eq(0xBB)
+    end
+  end
+
   describe "#to_unsafe" do
     it "returns a valid pointer for FFI calls" do
       cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02, 0x03, 0x04])

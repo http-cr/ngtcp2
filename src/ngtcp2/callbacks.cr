@@ -77,12 +77,12 @@ module Ngtcp2
     @ack_datagram : AckDatagramProc = ->(conn : Connection, dgram_id : UInt64) { }
     @lost_datagram : LostDatagramProc = ->(conn : Connection, dgram_id : UInt64) { }
     @rand : RandProc = ->(dest : Bytes, ctx : Void*, usage : Int32) {
-      dest.size.times { |i| dest[i] = Random::Secure.rand(256).to_u8 }
+      Random::Secure.random_bytes(dest)
     }
     @get_new_connection_id : GetNewConnectionIdProc = ->(conn : Connection, cid : ConnectionID, token : Bytes, cidlen : LibC::SizeT) {
-      cidlen.to_i.times { |i| cid.data[i] = Random::Secure.rand(256).to_u8 }
+      Random::Secure.random_bytes(cid.data[0, cidlen.to_i])
       cid.datalen = cidlen
-      16.times { |i| token[i] = Random::Secure.rand(256).to_u8 }
+      Random::Secure.random_bytes(token[0, 16])
       0
     }
     @remove_connection_id : RemoveConnectionIdProc = ->(conn : Connection, cid : ConnectionID) { }
@@ -342,7 +342,7 @@ module Ngtcp2
     @@rand_cb = ->(dest : UInt8*, destlen : LibC::SizeT, _ctx : Pointer(Void), _usage : Int32) : Int32 {
       # rand callback doesn't have user_data, use static default implementation
       begin
-        destlen.times { |i| dest[i] = Random::Secure.rand(256).to_u8 }
+        Random::Secure.random_bytes(Bytes.new(dest, destlen.to_i))
         0
       rescue ex
         Log.error(exception: ex) { "rand callback failed" }
@@ -428,8 +428,9 @@ module Ngtcp2
     @@recv_datagram_cb = ->(conn : Pointer(LibNgtcp2::Conn), flags : UInt32, data : UInt8*, datalen : LibC::SizeT, user_data : Void*) : Int32 {
       dispatch_to(user_data) do |callbacks|
         connection = wrap_connection(conn)
-        bytes = Bytes.new(datalen.to_i)
-        datalen.to_i.times { |i| bytes[i] = data[i] }
+        len = datalen.to_i
+        bytes = Bytes.new(len)
+        bytes.copy_from(data, len) if len > 0
         callbacks.@recv_datagram.call(connection, flags, bytes)
       end
     }
@@ -489,8 +490,9 @@ module Ngtcp2
       dispatch_to(user_data) do |callbacks|
         if proc = callbacks.@recv_new_token
           connection = wrap_connection(conn)
-          token_bytes = Bytes.new(tokenlen.to_i)
-          tokenlen.to_i.times { |i| token_bytes[i] = token[i] }
+          len = tokenlen.to_i
+          token_bytes = Bytes.new(len)
+          token_bytes.copy_from(token, len) if len > 0
           proc.call(connection, token_bytes)
         end
       end

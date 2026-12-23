@@ -8,9 +8,9 @@ module Ngtcp2
     {% ngtcp2_static = config.includes?("NGTCP2_STATIC=true") %}
 
     {% if ngtcp2_static %}
-      # Use built ngtcp2_crypto_ossl shared library with rpath
+      # Use built ngtcp2_crypto_ossl shared library (rpath is emitted by LibNgtcp2)
       # The shared library handles its own OpenSSL dependency (embedded if built with static OpenSSL)
-      @[Link(ldflags: "-L#{__DIR__}/../../ext/install/lib -lngtcp2_crypto_ossl -Wl,-rpath,#{__DIR__}/../../ext/install/lib")]
+      @[Link(ldflags: "-L#{__DIR__}/../../ext/install/lib -lngtcp2_crypto_ossl")]
     {% else %}
       # Use system ngtcp2_crypto_ossl via pkg-config
       @[Link(ldflags: "`pkg-config --libs libngtcp2_crypto_ossl || printf %s '-lngtcp2_crypto_ossl'`")]

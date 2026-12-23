@@ -1,4 +1,5 @@
 require "log"
+
 module Ngtcp2
   # Crystal wrapper for QUIC streams
   #

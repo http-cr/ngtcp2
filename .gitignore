@@ -2,6 +2,8 @@
 /lib/
 /bin/
 /.shards/
+/.claude/
+.DS_Store
 *.dwarf
 
 # ngtcp2 build artifacts (built by postinstall script)

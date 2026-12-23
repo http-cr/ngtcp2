@@ -699,9 +699,10 @@ module Ngtcp2
   # TLS Alert codes (RFC 8446)
   # These are the raw TLS alert values; QUIC encodes them as 0x100 + alert
   module TLSAlert
-    UNEXPECTED_MESSAGE      = 10_u8   # 0x0A - QUIC: 0x10A
-    HANDSHAKE_FAILURE       = 40_u8   # 0x28 - QUIC: 0x128
-    NO_APPLICATION_PROTOCOL = 120_u8  # 0x78 - QUIC: 0x178
-    MISSING_EXTENSION       = 110_u8  # 0x6E - QUIC: 0x16E
+    UNEXPECTED_MESSAGE      =  10_u8 # 0x0A - QUIC: 0x10A
+    HANDSHAKE_FAILURE       =  40_u8 # 0x28 - QUIC: 0x128
+    MISSING_EXTENSION       = 109_u8 # 0x6D - QUIC: 0x16D
+    UNSUPPORTED_EXTENSION   = 110_u8 # 0x6E - QUIC: 0x16E
+    NO_APPLICATION_PROTOCOL = 120_u8 # 0x78 - QUIC: 0x178
   end
 end

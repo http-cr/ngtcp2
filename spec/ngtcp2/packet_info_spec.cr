@@ -97,5 +97,13 @@ describe Ngtcp2::PacketInfo do
       ptr = pkt_info.to_unsafe
       ptr.value.ecn.should eq(Ngtcp2::LibNgtcp2::Ecn::Ce.value)
     end
+
+    it "reflects mutations written through pointer" do
+      pkt_info = Ngtcp2::PacketInfo.new
+      ptr = pkt_info.to_unsafe
+      ptr.value.ecn = Ngtcp2::LibNgtcp2::Ecn::Ect1.value
+
+      pkt_info.ecn.should eq(Ngtcp2::LibNgtcp2::Ecn::Ect1)
+    end
   end
 end

@@ -3,8 +3,9 @@ module Ngtcp2
   #
   # ngtcp2_vec is used for scatter/gather I/O operations, particularly
   # when sending stream data where multiple buffers need to be sent together.
-  struct Vec
+  class Vec
     @vec : LibNgtcp2::Vec
+    @data : Bytes
 
     # Create a Vec from a Bytes slice
     #
@@ -12,10 +13,10 @@ module Ngtcp2
     # data = Bytes[0x01, 0x02, 0x03, 0x04]
     # vec = Ngtcp2::Vec.new(data)
     # ```
-    def initialize(data : Bytes)
+    def initialize(@data : Bytes)
       @vec = LibNgtcp2::Vec.new
-      @vec.base = data.to_unsafe
-      @vec.len = LibC::SizeT.new(data.size)
+      @vec.base = @data.to_unsafe
+      @vec.len = LibC::SizeT.new(@data.size)
     end
 
     # Returns the size of the buffer in bytes

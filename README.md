@@ -15,13 +15,13 @@ ngtcp2 is a high-performance QUIC protocol implementation written in C. This sha
 
 ## System Requirements
 
-This library uses **smart detection** to automatically use system libraries when available, or build static versions as needed.
+This library uses **smart detection** to automatically use system libraries when available, or build bundled libraries as needed.
 
 ### Minimum Requirements
 
 - **OpenSSL 3.0+** - For TLS 1.3 support
-- **CMake** (only if building static libraries)
-- **Git** (only if building static libraries)
+- **CMake** (only if building bundled libraries)
+- **Git** (only if building bundled libraries)
 
 ### How It Works
 
@@ -29,12 +29,12 @@ The postinstall script automatically detects your system configuration:
 
 1. **OpenSSL Detection**
    - If OpenSSL >= 3.2 (has QUIC support) → Uses system OpenSSL
-   - If OpenSSL < 3.2 → Builds static OpenSSL 3.4.0 for ngtcp2 only
-   - *Note:* Static OpenSSL coexists safely with Crystal's dynamic OpenSSL
+   - If OpenSSL < 3.2 → Builds static OpenSSL 3.6.0 for ngtcp2 only
+   - *Note:* Static OpenSSL is embedded into the shared `libngtcp2_crypto_ossl` and coexists safely with Crystal's dynamic OpenSSL
 
 2. **ngtcp2 Detection**
    - If system ngtcp2 >= 1.0 is found → Uses system libraries
-   - Otherwise → Builds static ngtcp2 v1.19.0
+   - Otherwise → Builds shared ngtcp2 v1.19.0 (linked via rpath)
 
 ### Supported Platforms
 
@@ -45,8 +45,8 @@ The postinstall script automatically detects your system configuration:
 - **Fedora/RHEL** with OpenSSL 3.2+
 
 #### Works with Static OpenSSL Fallback (OpenSSL 3.0-3.1)
-- **Ubuntu 22.04 LTS**: OpenSSL 3.0 → Builds static OpenSSL 3.4
-- **Debian 12 (Bookworm)**: OpenSSL 3.0 → Builds static OpenSSL 3.4
+- **Ubuntu 22.04 LTS**: OpenSSL 3.0 → Builds static OpenSSL 3.6
+- **Debian 12 (Bookworm)**: OpenSSL 3.0 → Builds static OpenSSL 3.6
 - Any system with OpenSSL 3.0+ → Automatically builds what's needed
 
 ## Installation
@@ -56,7 +56,7 @@ The postinstall script automatically detects your system configuration:
    ```yaml
    dependencies:
      ngtcp2:
-       github: Sequins-dev/ngtcp2
+       github: http-cr/ngtcp2
    ```
 
 2. Run `shards install`
@@ -86,23 +86,19 @@ path = Ngtcp2::PathStorage.new
 settings = Ngtcp2::Settings.new
 # Use a monotonic timestamp reference point
 reference = Time.instant
-settings.initial_ts = (Time.instant - reference).total_nanoseconds.to_u64
+settings.initial_timestamp((Time.instant - reference).total_nanoseconds.to_u64)
 
 # Configure transport parameters
 params = Ngtcp2::TransportParams.new
-params.initial_max_data = 1024 * 1024
-params.initial_max_streams_bidi = 100
+params.max_data(1024 * 1024)
+params.max_streams_bidi(100)
 
 # Setup callbacks
-callbacks = Ngtcp2::Callbacks.new(:client) do |cb|
-  cb.recv_stream_data do |conn, flags, stream_id, offset, data, user_data|
+callbacks = Ngtcp2::Callbacks.new(:client)
+  .on_recv_stream_data do |conn, flags, stream_id, offset, data, stream_user_data|
     # Handle received stream data
     puts "Received #{data.size} bytes on stream #{stream_id}"
-    0
   end
-
-  # Add other callbacks as needed...
-end
 
 # Create connection
 connection = Ngtcp2::Connection.client_new(
@@ -197,11 +193,12 @@ connection.tls_native_handle = crypto_ctx.to_unsafe
 
 ### Error Handling
 
-The library provides typed exceptions for different error categories:
+The library provides typed exceptions for different error categories via `Ngtcp2::Error.check!`:
 
 ```crystal
 begin
-  connection.read_packet(path, packet_data, timestamp)
+  rv = connection.read_packet(path, packet_data, timestamp)
+  Ngtcp2::Error.check!(rv, "read_packet")
 rescue ex : Ngtcp2::CryptoError
   puts "Crypto error: #{ex.message}"
 rescue ex : Ngtcp2::FlowControlError
@@ -265,14 +262,14 @@ crystal tool format
 
 The `ext/build-config` file is auto-generated and contains:
 - `OPENSSL_STATIC=true/false` - Whether static OpenSSL was built
-- `NGTCP2_STATIC=true/false` - Whether static ngtcp2 was built
-- Path information for static libraries (if built)
+- `NGTCP2_STATIC=true/false` - Whether bundled shared ngtcp2 was built
+- Path information for bundled libraries (if built)
 
 This file is read at compile time to determine which libraries to link.
 
 ### Running Tests
 
-The test suite includes 352+ specs covering:
+The test suite covers:
 - FFI bindings validation
 - Wrapper class behavior
 - Error handling
@@ -324,7 +321,7 @@ spec/
 
 ## Contributing
 
-1. Fork it (<https://github.com/Qard/ngtcp2/fork>)
+1. Fork it (<https://github.com/http-cr/ngtcp2/fork>)
 2. Create your feature branch (`git checkout -b my-new-feature`)
 3. Write tests for your changes
 4. Ensure all tests pass (`crystal spec`)

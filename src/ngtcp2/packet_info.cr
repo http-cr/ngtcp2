@@ -26,9 +26,10 @@ module Ngtcp2
   # # Read a packet and extract ECN information
   # path = Ngtcp2::PathStorage.new
   # pkt_info = Ngtcp2::PacketInfo.new
-  # timestamp = Time.monotonic.total_nanoseconds.to_u64
+  # reference = Time.instant
+  # timestamp = (Time.instant - reference).total_nanoseconds.to_u64
   #
-  # bytes_read = connection.read_packet(path.path, pkt_info, packet_data, timestamp)
+  # bytes_read = connection.read_packet(path, packet_data, timestamp, pkt_info)
   #
   # # Check if congestion was experienced
   # if pkt_info.ecn == LibNgtcp2::Ecn::Ce
@@ -40,7 +41,7 @@ module Ngtcp2
   #   puts "ECN is active: #{pkt_info.ecn}"
   # end
   # ```
-  struct PacketInfo
+  class PacketInfo
     @pkt_info : LibNgtcp2::PktInfo
 
     # Creates a new PacketInfo with the specified ECN marking.

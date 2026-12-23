@@ -53,6 +53,7 @@ module Ngtcp2
 
     def initialize(@handle, @mode = Mode::Client)
       raise ArgumentError.new("null SSL handle") if @handle.null?
+      Ngtcp2.init_crypto_ossl
       Log.debug { "Created SSL (mode=#{@mode})" }
 
       # Configure for QUIC

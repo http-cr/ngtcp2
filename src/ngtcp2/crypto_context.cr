@@ -61,13 +61,8 @@ module Ngtcp2
       new(ssl_ctx, SSL::Mode::Server, nil)
     end
 
-    @@ossl_initialized = false
-
     private def initialize(ssl_ctx : OpenSSL::SSL::Context, mode : SSL::Mode, hostname : String?)
-      unless @@ossl_initialized
-        LibCryptoOssl.ngtcp2_crypto_ossl_init
-        @@ossl_initialized = true
-      end
+      Ngtcp2.init_crypto_ossl
       Log.debug { "Creating crypto context (mode=#{mode}, hostname=#{hostname.inspect})" }
 
       # 1. Create CryptoConnRef internally

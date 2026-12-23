@@ -60,13 +60,13 @@ require "./ngtcp2/openssl_ext" # Load OpenSSL extensions early
 # # Configure connection settings
 # settings = Ngtcp2::Settings.new
 # reference = Time.instant
-# settings.initial_ts = (Time.instant - reference).total_nanoseconds.to_u64
+# settings.initial_timestamp((Time.instant - reference).total_nanoseconds.to_u64)
 #
 # # Configure transport parameters
 # params = Ngtcp2::TransportParams.new
-# params.initial_max_data = 1024 * 1024
-# params.initial_max_streams_bidi = 100
-# params.initial_max_streams_uni = 100
+# params.max_data(1024 * 1024)
+# params.max_streams_bidi(100)
+# params.max_streams_uni(100)
 #
 # # Setup callbacks to handle QUIC events
 # callbacks = Ngtcp2::Callbacks.new(:client)
@@ -101,7 +101,7 @@ require "./ngtcp2/openssl_ext" # Load OpenSSL extensions early
 # stream = connection.open_bidi_stream
 #
 # # Send data on the stream
-# data = [Ngtcp2::Vec.new("GET / HTTP/1.1\r\n\r\n".to_slice)]
+# data = Ngtcp2::Vec.from_slices(["GET / HTTP/1.1\r\n\r\n".to_slice])
 # written, data_written = stream.write(
 #   path: path,
 #   buffer: packet_buffer,
@@ -208,6 +208,16 @@ require "./ngtcp2/openssl_ext" # Load OpenSSL extensions early
 # - [QUIC Working Group](https://quicwg.org/) - IETF QUIC standardization
 module Ngtcp2
   VERSION = "0.1.0"
+
+  @@ossl_initialized = false
+
+  # Initialize the OpenSSL crypto backend once per process.
+  def self.init_crypto_ossl : Nil
+    return if @@ossl_initialized
+    result = LibCryptoOssl.ngtcp2_crypto_ossl_init
+    check_error(result, "Failed to initialize ngtcp2_crypto_ossl") if result != 0
+    @@ossl_initialized = true
+  end
 
   # Check if a stream ID represents a bidirectional stream
   #

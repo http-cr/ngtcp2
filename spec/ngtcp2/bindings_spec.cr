@@ -25,4 +25,12 @@ describe "Ngtcp2::LibNgtcp2" do
     cid.data[1].should eq 0xBB
     cid.data[2].should eq 0xCC
   end
+
+  it "defines RFC 8446 TLS alert codes" do
+    Ngtcp2::TLSAlert::UNEXPECTED_MESSAGE.should eq(10_u8)
+    Ngtcp2::TLSAlert::HANDSHAKE_FAILURE.should eq(40_u8)
+    Ngtcp2::TLSAlert::MISSING_EXTENSION.should eq(109_u8)
+    Ngtcp2::TLSAlert::UNSUPPORTED_EXTENSION.should eq(110_u8)
+    Ngtcp2::TLSAlert::NO_APPLICATION_PROTOCOL.should eq(120_u8)
+  end
 end

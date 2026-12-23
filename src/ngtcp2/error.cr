@@ -1,4 +1,5 @@
 require "log"
+
 module Ngtcp2
   # Exception class for ngtcp2 errors.
   #

@@ -47,8 +47,7 @@ module Ngtcp2
     def self.random(length : Int32 = 8) : ConnectionID
       raise ArgumentError.new("Length must be 1-#{MAX_LENGTH}") unless (1..MAX_LENGTH).includes?(length)
 
-      bytes = Bytes.new(length) { Random::Secure.rand(256).to_u8 }
-      new(bytes)
+      new(Random::Secure.random_bytes(length))
     end
 
     # Create a ConnectionID from a raw CID pointer (for callbacks)
@@ -85,7 +84,7 @@ module Ngtcp2
     # cid.data[0] = 0xFF # Set first byte
     # ```
     def data : Slice(UInt8)
-      Slice.new(@cid.data.to_unsafe, MAX_LENGTH)
+      Slice.new(pointerof(@cid.@data).as(UInt8*), MAX_LENGTH)
     end
 
     # Set the length of the CID (for callbacks)
