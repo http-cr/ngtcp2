@@ -1,5 +1,5 @@
 name: ngtcp2
-version: 0.1.0
+version: 1.0.0
 
 description: |
   Crystal bindings for ngtcp2 - a pure QUIC protocol implementation in C.

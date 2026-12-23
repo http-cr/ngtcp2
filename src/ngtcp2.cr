@@ -207,7 +207,7 @@ require "./ngtcp2/crypto/openssl_ext" # Load OpenSSL extensions early
 # - [ngtcp2 Documentation](https://nghttp2.org/ngtcp2/) - Upstream C library documentation
 # - [QUIC Working Group](https://quicwg.org/) - IETF QUIC standardization
 module Ngtcp2
-  VERSION = "0.1.0"
+  VERSION = "1.0.0"
 
   @@ossl_initialized = false
 
@@ -346,7 +346,7 @@ module Ngtcp2
 
   # Get ngtcp2 library version string
   #
-  # Returns the version string (e.g., "0.1.0").
+  # Returns the version string (e.g., "1.0.0").
   #
   # ```
   # puts "Using ngtcp2 version #{Ngtcp2.version_string}"
