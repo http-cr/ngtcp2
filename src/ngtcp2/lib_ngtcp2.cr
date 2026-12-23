@@ -343,6 +343,10 @@ module Ngtcp2
       pmtud_probeslen : LibC::SizeT
       glitch_ratelim_burst : UInt64
       glitch_ratelim_rate : UInt64
+      # NGTCP2_SETTINGS_V4 (ngtcp2 >= 1.23.0)
+      log_write : Void*
+      # NGTCP2_SETTINGS_V5 (ngtcp2 >= 1.26.0)
+      write_stream_data_thresh : LibC::SizeT
     end
 
     alias Conn = Void

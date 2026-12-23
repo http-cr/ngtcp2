@@ -28,25 +28,24 @@ This library uses **smart detection** to automatically use system libraries when
 The postinstall script automatically detects your system configuration:
 
 1. **OpenSSL Detection**
-   - If OpenSSL >= 3.2 (has QUIC support) → Uses system OpenSSL
-   - If OpenSSL < 3.2 → Builds static OpenSSL 3.6.0 for ngtcp2 only
+   - If OpenSSL >= 3.5 (including OpenSSL 4.x, with native QUIC support) → Uses system OpenSSL
+   - If OpenSSL < 3.5 → Builds static OpenSSL 3.6.0 for ngtcp2 only
    - *Note:* Static OpenSSL is embedded into the shared `libngtcp2_crypto_ossl` and coexists safely with Crystal's dynamic OpenSSL
 
 2. **ngtcp2 Detection**
    - If system ngtcp2 >= 1.0 is found → Uses system libraries
-   - Otherwise → Builds shared ngtcp2 v1.19.0 (linked via rpath)
+   - Otherwise → Builds shared ngtcp2 v1.27.0 (linked via rpath)
 
 ### Supported Platforms
 
-#### Works Out-of-the-Box (OpenSSL 3.2+)
-- **macOS**: `brew install openssl@3 cmake git`
+#### Works Out-of-the-Box (OpenSSL 3.5+ / 4.x)
+- **macOS**: `brew install libngtcp2 openssl` (or `openssl@3`)
 - **Debian 13 (Trixie)+**: Built-in OpenSSL 3.5+
-- **Ubuntu 24.10 (Oracular)+**: Built-in OpenSSL 3.2+
-- **Fedora/RHEL** with OpenSSL 3.2+
+- **Ubuntu 25.04+ / Fedora / Arch**: Built-in OpenSSL 3.5+ / 4.x
 
-#### Works with Static OpenSSL Fallback (OpenSSL 3.0-3.1)
-- **Ubuntu 22.04 LTS**: OpenSSL 3.0 → Builds static OpenSSL 3.6
-- **Debian 12 (Bookworm)**: OpenSSL 3.0 → Builds static OpenSSL 3.6
+#### Works with Static OpenSSL Fallback (OpenSSL 3.0–3.4)
+- **Ubuntu 22.04 / 24.04 LTS**: Builds static OpenSSL 3.6
+- **Debian 12 (Bookworm)**: Builds static OpenSSL 3.6
 - Any system with OpenSSL 3.0+ → Automatically builds what's needed
 
 ## Installation

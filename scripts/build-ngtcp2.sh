@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-NGTCP2_VERSION="v1.19.0"
+NGTCP2_VERSION="v1.27.0"
 OPENSSL_VERSION="3.6.0"
 BUILD_DIR="$PWD/ext"
 INSTALL_DIR="$PWD/ext/install"
@@ -19,9 +19,10 @@ echo "" >> "$CONFIG_FILE"
 detect_openssl() {
   echo "Checking OpenSSL availability..."
 
-  # On macOS, ensure we find Homebrew's OpenSSL 3.x (keg-only)
+  # On macOS, prefer default Homebrew OpenSSL (matching Crystal's linkage, e.g. openssl@4),
+  # falling back to openssl@3 if needed.
   if [[ "$OSTYPE" == "darwin"* ]] && command -v brew >/dev/null 2>&1; then
-    OPENSSL_PREFIX=$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl 2>/dev/null || echo "")
+    OPENSSL_PREFIX=$(brew --prefix openssl 2>/dev/null || brew --prefix openssl@3 2>/dev/null || echo "")
     if [ -n "$OPENSSL_PREFIX" ]; then
       export PKG_CONFIG_PATH="${OPENSSL_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH}"
       echo "Found Homebrew OpenSSL at ${OPENSSL_PREFIX}"
@@ -33,17 +34,17 @@ detect_openssl() {
     SYSTEM_OPENSSL=$(pkg-config --modversion openssl 2>/dev/null || echo "0.0.0")
     echo "System OpenSSL version: ${SYSTEM_OPENSSL}"
 
-    # Parse version (e.g., "3.0.13" -> major=3, minor=0)
+    # Parse version (e.g., "4.1.1" -> major=4, minor=1)
     OPENSSL_MAJOR=$(echo "$SYSTEM_OPENSSL" | cut -d. -f1)
     OPENSSL_MINOR=$(echo "$SYSTEM_OPENSSL" | cut -d. -f2)
 
-    # Check if version is >= 3.2 (required for QUIC support)
-    if [ "$OPENSSL_MAJOR" -ge 3 ] && [ "$OPENSSL_MINOR" -ge 2 ]; then
+    # Check if version is >= 3.5 (required for native ngtcp2_crypto_ossl QUIC support, including OpenSSL 4.x)
+    if [ "$OPENSSL_MAJOR" -gt 3 ] || { [ "$OPENSSL_MAJOR" -eq 3 ] && [ "$OPENSSL_MINOR" -ge 5 ]; }; then
       echo "✓ System OpenSSL ${SYSTEM_OPENSSL} has QUIC support"
       echo "OPENSSL_STATIC=false" >> "$CONFIG_FILE"
       return 0
     else
-      echo "✗ System OpenSSL ${SYSTEM_OPENSSL} lacks QUIC support (requires >= 3.2)"
+      echo "✗ System OpenSSL ${SYSTEM_OPENSSL} lacks QUIC support (requires >= 3.5)"
       echo "  Building static OpenSSL ${OPENSSL_VERSION}..."
       build_static_openssl
       echo "OPENSSL_STATIC=true" >> "$CONFIG_FILE"
@@ -51,7 +52,7 @@ detect_openssl() {
       return 0
     fi
   else
-    echo "WARNING: pkg-config not found, assuming OpenSSL >= 3.2"
+    echo "WARNING: pkg-config not found, assuming OpenSSL >= 3.5"
     echo "OPENSSL_STATIC=false" >> "$CONFIG_FILE"
     return 0
   fi
