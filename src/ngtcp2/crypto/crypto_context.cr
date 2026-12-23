@@ -1,5 +1,5 @@
 require "log"
-require "./session"
+require "../session"
 require "./ssl"
 require "./crypto_conn_ref"
 

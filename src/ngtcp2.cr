@@ -1,6 +1,6 @@
 require "log"
 require "socket"
-require "./ngtcp2/openssl_ext" # Load OpenSSL extensions early
+require "./ngtcp2/crypto/openssl_ext" # Load OpenSSL extensions early
 
 # Crystal bindings for ngtcp2 - a pure QUIC protocol implementation.
 #
@@ -391,11 +391,11 @@ module Ngtcp2
   end
 end
 
-require "./ngtcp2/lib_ngtcp2"
-require "./ngtcp2/lib_ssl_ext"
-require "./ngtcp2/lib_crypto_ossl"
-require "./ngtcp2/crypto_token"
-require "./ngtcp2/crypto_utils"
+require "./ngtcp2/bindings/lib_ngtcp2"
+require "./ngtcp2/bindings/lib_ssl_ext"
+require "./ngtcp2/bindings/lib_crypto_ossl"
+require "./ngtcp2/crypto/crypto_token"
+require "./ngtcp2/crypto/crypto_utils"
 require "./ngtcp2/memory"
 require "./ngtcp2/error"
 require "./ngtcp2/connection_id"
@@ -412,12 +412,12 @@ require "./ngtcp2/connection_info"
 require "./ngtcp2/connection_close_error"
 require "./ngtcp2/stream"
 require "./ngtcp2/connection"
-require "./ngtcp2/crypto_conn_ref"
+require "./ngtcp2/crypto/crypto_conn_ref"
 
 # Load OpenSSL crypto context
-require "./ngtcp2/ssl_session"
+require "./ngtcp2/crypto/ssl_session"
 require "./ngtcp2/session"
-require "./ngtcp2/crypto_context"
-require "./ngtcp2/ssl"
+require "./ngtcp2/crypto/crypto_context"
+require "./ngtcp2/crypto/ssl"
 
 require "./ngtcp2/packet"

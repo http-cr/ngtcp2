@@ -1,5 +1,5 @@
 require "log"
-require "./lib_ssl_ext"
+require "../bindings/lib_ssl_ext"
 
 module Ngtcp2
   # Wrapper for OpenSSL SSL_SESSION

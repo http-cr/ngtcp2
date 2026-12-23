@@ -3,14 +3,14 @@ require "openssl"
 module Ngtcp2
   # OpenSSL-specific crypto library bindings
   {% begin %}
-    {% config_path = "#{__DIR__}/../../ext/build-config" %}
+    {% config_path = "#{__DIR__}/../../../ext/build-config" %}
     {% config = read_file?(config_path) || "" %}
     {% ngtcp2_static = config.includes?("NGTCP2_STATIC=true") %}
 
     {% if ngtcp2_static %}
       # Use built ngtcp2_crypto_ossl shared library (rpath is emitted by LibNgtcp2)
       # The shared library handles its own OpenSSL dependency (embedded if built with static OpenSSL)
-      @[Link(ldflags: "-L#{__DIR__}/../../ext/install/lib -lngtcp2_crypto_ossl")]
+      @[Link(ldflags: "-L#{__DIR__}/../../../ext/install/lib -lngtcp2_crypto_ossl")]
     {% else %}
       # Use system ngtcp2_crypto_ossl via pkg-config
       @[Link(ldflags: "`pkg-config --libs libngtcp2_crypto_ossl || printf %s '-lngtcp2_crypto_ossl'`")]

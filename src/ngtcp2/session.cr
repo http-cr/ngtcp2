@@ -1,5 +1,5 @@
 require "openssl"
-require "./lib_ssl_ext"
+require "./bindings/lib_ssl_ext"
 
 module Ngtcp2
   # TLS Session wrapper for OpenSSL

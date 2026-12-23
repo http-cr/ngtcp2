@@ -1,13 +1,13 @@
 # :nodoc:
 module Ngtcp2
   {% begin %}
-    {% config_path = "#{__DIR__}/../../ext/build-config" %}
+    {% config_path = "#{__DIR__}/../../../ext/build-config" %}
     {% config = read_file?(config_path) || "" %}
     {% ngtcp2_static = config.includes?("NGTCP2_STATIC=true") %}
 
     {% if ngtcp2_static %}
       # Use built ngtcp2 shared library with rpath
-      @[Link(ldflags: "-L#{__DIR__}/../../ext/install/lib -lngtcp2 -Wl,-rpath,#{__DIR__}/../../ext/install/lib")]
+      @[Link(ldflags: "-L#{__DIR__}/../../../ext/install/lib -lngtcp2 -Wl,-rpath,#{__DIR__}/../../../ext/install/lib")]
     {% else %}
       # Use system ngtcp2 via pkg-config
       @[Link(ldflags: "`pkg-config --libs libngtcp2 || printf %s '-lngtcp2'`")]
