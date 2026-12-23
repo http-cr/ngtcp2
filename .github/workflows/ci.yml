@@ -83,6 +83,7 @@ jobs:
         git clone --depth 1 --recursive --branch v1.15.0 https://github.com/ngtcp2/nghttp3.git "$INTEROP_DIR/nghttp3"
         cmake -S "$INTEROP_DIR/nghttp3" -B "$INTEROP_DIR/nghttp3/build" \
           -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR" \
+          -DCMAKE_INSTALL_LIBDIR=lib \
           -DENABLE_LIB_ONLY=ON \
           -DENABLE_STATIC_LIB=ON \
           -DENABLE_SHARED_LIB=OFF \
@@ -95,14 +96,15 @@ jobs:
         git clone --depth 1 --recursive --branch v1.27.0 https://github.com/ngtcp2/ngtcp2.git "$INTEROP_DIR/ngtcp2"
         CMAKE_OPTS=""
         if grep -q "OPENSSL_STATIC=true" "$PWD/ext/build-config"; then
-          CMAKE_OPTS="-DOPENSSL_ROOT_DIR=${INSTALL_DIR} -DOPENSSL_USE_STATIC_LIBS=TRUE"
+          CMAKE_OPTS="-DOPENSSL_ROOT_DIR=${INSTALL_DIR} -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_INCLUDE_DIR=${INSTALL_DIR}/include -DOPENSSL_SSL_LIBRARY=${INSTALL_DIR}/lib/libssl.a -DOPENSSL_CRYPTO_LIBRARY=${INSTALL_DIR}/lib/libcrypto.a"
         fi
         PKG_CONFIG_PATH="${INSTALL_DIR}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
           cmake -S "$INTEROP_DIR/ngtcp2" -B "$INTEROP_DIR/ngtcp2/build" \
             -DCMAKE_PREFIX_PATH="$INSTALL_DIR" \
+            -DLIBNGHTTP3_INCLUDE_DIR="${INSTALL_DIR}/include" \
+            -DLIBNGHTTP3_LIBRARY="${INSTALL_DIR}/lib/libnghttp3.a" \
             -DENABLE_OPENSSL=ON \
             -DENABLE_LIB_ONLY=OFF \
-            -DENABLE_EXAMPLES=ON \
             -DBUILD_TESTING=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             $CMAKE_OPTS
