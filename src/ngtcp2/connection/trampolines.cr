@@ -64,6 +64,9 @@ module Ngtcp2
       Connection.dispatch(user_data) do |connection|
         connection.complete_handshake(conn)
         connection.callbacks.handshake_completed.try &.call(connection)
+        # ngtcp2 confirms the handshake to clients only. For servers it is the
+        # same event (RFC 9001 section 4.1.2).
+        connection.callbacks.handshake_confirmed.try &.call(connection) if connection.server? && !connection.destroyed?
       end
     end
 

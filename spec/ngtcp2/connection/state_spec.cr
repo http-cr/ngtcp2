@@ -247,7 +247,11 @@ describe Ngtcp2::Connection do
         .on_tx_key { |_, level| events << "tx #{level}" }
         .on_handshake_completed { events << "completed" }
         .on_handshake_confirmed { events << "confirmed" }
-      pair = Pair.new(client)
+      server_events = [] of String
+      server = Ngtcp2::Callbacks.new
+        .on_handshake_completed { server_events << "completed" }
+        .on_handshake_confirmed { server_events << "confirmed" }
+      pair = Pair.new(client, server)
       pair.client.handshake_completed?.should be_false
       pair.client.version.should be_nil
       pair.client.alpn.should be_nil
@@ -258,6 +262,7 @@ describe Ngtcp2::Connection do
       pair.server.server?.should be_true
       events.to_set.should eq Set{"rx Handshake", "tx Handshake", "rx OneRTT", "tx OneRTT", "completed", "confirmed"}
       events.last(2).should eq ["completed", "confirmed"]
+      server_events.should eq ["completed", "confirmed"]
       pair.client.version.should eq Ngtcp2::QUIC_V1
       pair.destroy
     end
@@ -327,7 +332,7 @@ describe Ngtcp2::Connection do
       size = Ngtcp2::Packet.write_version_negotiation(reply, request, {Ngtcp2::QUIC_V2, Ngtcp2::QUIC_V1})
       error = expect_raises(Ngtcp2::VersionNegotiationError) { client.read_packet(path, reply[0, size]) }
       Ngtcp2::CloseInfo.for(error).should be_nil
-      offered.should eq [Ngtcp2::QUIC_V2, Ngtcp2::QUIC_V1]
+      offered.reject { |version| Ngtcp2.reserved_version?(version) }.should eq [Ngtcp2::QUIC_V2, Ngtcp2::QUIC_V1]
       client.destroy
     end
   end

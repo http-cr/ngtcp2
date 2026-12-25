@@ -1,11 +1,11 @@
 module Ngtcp2
-  private MONOTONIC_EPOCH = {% if Time.class.has_method?(:instant) %} Time.instant {% else %} Time.monotonic {% end %}
+  private MONOTONIC_EPOCH = Time.instant
 
   # The current time of a monotonic clock in nanoseconds, in the form the
   # methods of `Connection` take. The origin is arbitrary and differs between
   # processes.
   def self.timestamp : UInt64
-    now = {% if Time.class.has_method?(:instant) %} Time.instant {% else %} Time.monotonic {% end %}
+    now = Time.instant
     # Never zero, and never negative on a clock read concurrently with the epoch.
     1_000_000_000_u64 + Math.max(now - MONOTONIC_EPOCH, Time::Span.zero).total_nanoseconds.to_u64
   end

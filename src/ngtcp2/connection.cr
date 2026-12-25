@@ -56,15 +56,12 @@ module Ngtcp2
     # :nodoc:
     getter callbacks : Callbacks
 
-    # The name the server's certificate was to be verified against, in the form
-    # used in certificates. Nil for servers.
-    getter server_name : String?
-
     # Whether the peer ended the connection with a stateless reset.
     getter? stateless_reset = false
     # :nodoc:
     setter stateless_reset
 
+    @server_name : String?
     @native : NativeHandle
     @reset_secret : TokenSecret?
     @send_queues = {} of Int64 => SendQueue
@@ -104,10 +101,11 @@ module Ngtcp2
       check_versions(version, settings)
       check_client(dcid, transport_params, token)
 
-      connection = new(tls, false, tls.normalize(server_name), path, callbacks, nil, timestamp)
+      name = tls.normalize(server_name).as(String?)
+      connection = new(tls, false, name, path, callbacks, nil, timestamp)
       connection.setup do |native|
-        tls.configure(native.ssl, connection.server_name)
-        tls.resume(native.ssl, ticket, connection.server_name, version) if ticket
+        tls.configure(native.ssl, name)
+        tls.resume(native.ssl, ticket, name, version) if ticket
 
         params = transport_params.to_native
         connection.create(dcid, scid, version, settings.to_native, params, token, TokenType::Unknown)

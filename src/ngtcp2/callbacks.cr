@@ -18,6 +18,10 @@ module Ngtcp2
   # effect when the method returns. If a callback raises, the method raises
   # `CallbackError`, and the connection can only be closed.
   #
+  # Callbacks should not block or switch fibers in other ways. With parallel
+  # execution contexts the fiber could go on in another thread, which C code that
+  # is in the middle of something does not expect.
+  #
   # Setting a callback again replaces it. Callbacks have to be set before a
   # connection is created.
   class Callbacks
@@ -38,7 +42,7 @@ module Ngtcp2
     event handshake_completed, Connection
 
     # The handshake is confirmed: 0-RTT and handshake keys are gone, and a client
-    # may migrate.
+    # may migrate. For servers this is right after `#on_handshake_completed`.
     event handshake_confirmed, Connection
 
     # The peer opened the stream.
@@ -165,8 +169,8 @@ module Ngtcp2
 
     # For clients: the server does not speak the version of the connection.
     #
-    # Block arguments: connection, the versions the server speaks. They are not
-    # authenticated.
+    # Block arguments: connection, the versions the server speaks, and possibly
+    # reserved ones; see `Ngtcp2.reserved_version?`. They are not authenticated.
     event version_negotiation, Connection, Array(UInt32)
 
     # The peer has lost the state of the connection, which is over.

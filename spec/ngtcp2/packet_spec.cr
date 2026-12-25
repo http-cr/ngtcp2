@@ -90,6 +90,15 @@ describe Ngtcp2::Packet do
                                 Bytes[0, 0, 0, 1, 0x6b, 0x33, 0x43, 0xcf, 0x1a, 0x2a, 0x3a, 0x4a]
     expect_raises(Ngtcp2::LibraryError) { Ngtcp2::Packet.write_version_negotiation(Bytes.new(10), request) }.code.no_buffer?.should be_true
     expect_raises(ArgumentError) { Ngtcp2::Packet.write_version_negotiation(dest, request, [] of UInt32) }
+    expect_raises(ArgumentError, "client's version") { Ngtcp2::Packet.write_version_negotiation(dest, request, [1_u32, request.version]) }
+
+    # A client ignores the packet if it contains its own version.
+    IO::ByteFormat::BigEndian.encode(Ngtcp2::Packet::GREASE_VERSION, packet[1, 4])
+    request = Ngtcp2::Packet.decode_version_cid(packet, 16).should_not(be_nil)
+    size = Ngtcp2::Packet.write_version_negotiation(dest, request)
+    offered = IO::ByteFormat::BigEndian.decode(UInt32, dest[size - 4, 4])
+    offered.should_not eq request.version
+    Ngtcp2.reserved_version?(offered).should be_true
     short = Ngtcp2::Packet.decode_version_cid(Bytes[0x40, 1], 1).should_not(be_nil)
     expect_raises(ArgumentError) { Ngtcp2::Packet.write_version_negotiation(dest, short) }
   end

@@ -77,12 +77,17 @@ module Ngtcp2
       PacketHeader.new(native)
     end
 
-    # Writes a Version Negotiation packet in response to *request*.
+    # Writes a Version Negotiation packet in response to *request*, which offers
+    # *versions* and a reserved one that clients have to ignore. The client's own
+    # version cannot be offered: it would ignore the packet.
     def self.write_version_negotiation(dest : Bytes, request : VersionCID,
-                                       versions : Indexable(UInt32) = {QUIC_V1, QUIC_V2, GREASE_VERSION}) : Int32
+                                       versions : Indexable(UInt32) = {QUIC_V1, QUIC_V2}) : Int32
       raise ArgumentError.new("No versions to offer") if versions.empty?
+      raise ArgumentError.new("The client's version is among those offered") if request.version.in?(versions)
       raise ArgumentError.new("Only long header packets can be answered") unless request.long_header?
-      list = Array(UInt32).new(versions.size) { |index| versions[index] }
+      list = versions.to_a
+      # Clients may have chosen a reserved version themselves.
+      list << (request.version == GREASE_VERSION ? GREASE_VERSION.rotate_left(8) : GREASE_VERSION)
       # The names are those of the packet written, so they are swapped.
       check LibNgtcp2.pkt_write_version_negotiation(dest, dest.size, Random::Secure.rand(UInt8),
         request.scid, request.scid.size, request.dcid, request.dcid.size, list, list.size)

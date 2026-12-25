@@ -7,6 +7,16 @@ module Ngtcp2
       String.new(protocol, size) unless protocol.null? || size == 0
     end
 
+    # For clients, the name to verify the server's certificate against, in the
+    # form used in certificates. For servers, the DNS name the client asked for
+    # (SNI), as it was sent. Nil if there is none, or not yet.
+    def server_name : String?
+      return @server_name unless server?
+      conn
+      name = LibSSL.ssl_get_servername(@native.ssl, LibSSL::TLSExt::NAMETYPE_host_name)
+      String.new(name) unless name.null?
+    end
+
     # The certificate the peer presented. Nil until it did, and for clients that
     # did not.
     #

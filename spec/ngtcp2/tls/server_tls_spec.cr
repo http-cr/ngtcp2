@@ -1,6 +1,12 @@
 require "../../spec_helper"
 
 describe Ngtcp2::ServerTLS do
+  it "knows the name the client asked for" do
+    Pair.open { |pair| {pair.client.server_name, pair.server.server_name}.should eq({"server.example", "server.example"}) }
+    # IP addresses are not sent.
+    Pair.open(server_name: "127.0.0.1") { |pair| {pair.client.server_name, pair.server.server_name}.should eq({"127.0.0.1", nil}) }
+  end
+
   it "turns away clients without a common protocol" do
     completed = false
     server = Ngtcp2::Callbacks.new.on_handshake_completed { completed = true }
