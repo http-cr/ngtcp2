@@ -1,337 +1,260 @@
 module Ngtcp2
   class Connection
-    # Process an incoming packet
+    # The most chunks `#write_stream` and `#write_datagram` take.
+    MAX_CHUNKS = 16
+
+    # Processes a received UDP payload, which arrived on *path* with the ECN
+    # codepoint *ecn*. Nothing refers to *data* afterwards.
     #
-    # ```
-    # result = connection.read_packet(path_storage, packet_data, timestamp)
-    # ```
-    def read_packet(
-      path : PathStorage,
-      data : Bytes,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : Int32
-      LibNgtcp2.ngtcp2_conn_read_pkt_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        data.to_unsafe,
-        LibC::SizeT.new(data.size),
-        timestamp
-      )
+    # Raises a `LibraryError` if the connection is over or failed; what to do is
+    # up to `CloseInfo.for`.
+    def read_packet(path : Path, data : Bytes, timestamp : UInt64 = Ngtcp2.timestamp, *, ecn : ECN = ECN::NotECT) : Nil
+      info = LibNgtcp2::PktInfo.new
+      info.ecn = ecn
+      status = call(exclusive: true) do |conn|
+        # OpenSSL takes errors left behind by others for its own.
+        LibOpenSSLExt.err_clear_error
+        LibNgtcp2.conn_read_pkt(conn, path, LibNgtcp2::PKT_INFO_VERSION, pointerof(info), data, data.size, advance(timestamp))
+      end
+      check(status) if status
     end
 
-    # Generates an outgoing QUIC packet (handshake, ACK, control frames, etc.) into *buffer*.
+    # Writes a packet with whatever has to be sent other than new stream data and
+    # datagrams, or completes a packet begun with *more*. *dest* needs at least
+    # `MIN_UDP_PAYLOAD_SIZE` bytes, and should have
+    # `Settings#max_tx_udp_payload_size`.
     #
-    # Returns the number of bytes written (`0` if nothing to send), or a negative error code.
-    #
-    # ```
-    # buf = Bytes.new(1452)
-    # written = connection.write_packet(path, buf, timestamp)
-    # socket.send(buf[0, written]) if written > 0
-    # ```
-    def write_packet(
-      path : PathStorage,
-      buffer : Bytes,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : Int32
-      written = LibNgtcp2.ngtcp2_conn_write_pkt_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        timestamp
-      )
-      written.to_i32
+    # A packet returned has to be sent along `#send_path`.
+    def write_packet(dest : Bytes, timestamp : UInt64 = Ngtcp2.timestamp) : WriteResult
+      write(dest, -1_i64, Tuple.new, 0_u32, timestamp)
     end
 
-    # Write a datagram to a packet
+    # Writes a packet with *data*, or as much of it as fits, for the stream, and
+    # whatever else has to be sent. `WriteResult#stream_bytes` tells how much
+    # was taken; pass the rest next time.
     #
-    # Returns a tuple of {bytes_written, accepted} where:
-    # - bytes_written: Number of bytes written to the buffer (negative on error)
-    # - accepted: 1 if datagram was accepted, 0 if not
+    # The data taken is not copied. **It must not be changed until**
+    # `Callbacks#on_stream_data_acked` or `Callbacks#on_stream_close` says that
+    # the peer has it. The connection keeps it from being garbage collected.
     #
-    # ```
-    # written, accepted = connection.write_datagram(path, buffer, dgram_id, data, flags, timestamp)
-    # if accepted == 1
-    #   puts "Datagram sent: #{written} bytes"
-    # end
-    # ```
-    def write_datagram(
-      path : PathStorage,
-      buffer : Bytes,
-      dgram_id : UInt64,
-      data : Bytes,
-      flags : UInt32,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : {Int32, Int32}
-      accepted = LibC::Int.zero
-
-      written = LibNgtcp2.ngtcp2_conn_write_datagram_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        pointerof(accepted),
-        flags,
-        dgram_id,
-        data.to_unsafe,
-        LibC::SizeT.new(data.size),
-        timestamp
-      )
-
-      {written.to_i32, accepted.to_i32}
+    # *fin* ends the stream after *data*. It takes effect only when all of the
+    # data was taken, which `WriteResult#fin?` tells.
+    #
+    # With *more*, a packet that has room left is not completed, and the status is
+    # `WriteStatus::More`. Go on with more data, for this or other streams, in the
+    # same *dest*, and complete it with `#write_packet`. Until then only writing,
+    # shutting down streams and `#write_close` are allowed. *padding* fills up
+    # the packet.
+    #
+    # The other statuses mean that nothing was taken. They do not complete an
+    # incomplete packet.
+    def write_stream(dest : Bytes, stream_id : Int64, data : Bytes, timestamp : UInt64 = Ngtcp2.timestamp,
+                     *, fin : Bool = false, more : Bool = false, padding : Bool = false) : WriteResult
+      write_stream(dest, stream_id, {data}, timestamp, fin: fin, more: more, padding: padding)
     end
 
-    # Write a vectored datagram to a packet (scatter/gather I/O)
-    #
-    # Returns a tuple of {bytes_written, accepted} where:
-    # - bytes_written: Number of bytes written to the buffer (negative on error)
-    # - accepted: 1 if datagram was accepted, 0 if not
-    #
-    # ```
-    # data = [LibNgtcp2::Vec.new(...), LibNgtcp2::Vec.new(...)]
-    # written, accepted = connection.write_datagram_vectored(path, buffer, dgram_id, data, flags, timestamp)
-    # ```
-    def write_datagram_vectored(
-      path : PathStorage,
-      buffer : Bytes,
-      dgram_id : UInt64,
-      data : Array(LibNgtcp2::Vec),
-      flags : UInt32,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : {Int32, Int32}
-      accepted = LibC::Int.zero
-      datav = data.empty? ? Pointer(LibNgtcp2::Vec).null : data.to_unsafe
-      datavcnt = LibC::SizeT.new(data.size)
-
-      written = LibNgtcp2.ngtcp2_conn_writev_datagram_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        pointerof(accepted),
-        flags,
-        dgram_id,
-        datav,
-        datavcnt,
-        timestamp
-      )
-
-      {written.to_i32, accepted.to_i32}
+    # Same as above, with the data in up to `MAX_CHUNKS` pieces.
+    def write_stream(dest : Bytes, stream_id : Int64, data : Indexable(Bytes), timestamp : UInt64 = Ngtcp2.timestamp,
+                     *, fin : Bool = false, more : Bool = false, padding : Bool = false) : WriteResult
+      raise ArgumentError.new("Invalid stream ID: #{stream_id}") if stream_id < 0
+      flags = 0_u32
+      flags |= LibNgtcp2::WRITE_STREAM_FLAG_FIN if fin
+      flags |= LibNgtcp2::WRITE_STREAM_FLAG_MORE if more
+      flags |= LibNgtcp2::WRITE_STREAM_FLAG_PADDING if padding
+      write(dest, stream_id, data, flags, timestamp)
     end
 
-    # Timing
-
-    # Returns the absolute timestamp (in nanoseconds) when the connection's next timer expires.
+    # Writes a packet with an unreliable datagram (RFC 9221) of at most
+    # `#max_datagram_size` bytes. *data* is copied. *id* is what
+    # `Callbacks#on_datagram_acked` and `Callbacks#on_datagram_lost` are given.
     #
-    # ```
-    # deadline = connection.expiry
-    # ```
-    def expiry : UInt64
-      LibNgtcp2.ngtcp2_conn_get_expiry(@handle)
+    # A packet without the datagram is written if other things have to be sent
+    # first, so check `WriteResult#datagram_accepted?` and try again. See
+    # `#write_stream` for *more* and *padding*.
+    #
+    # Raises `LibraryError` with `ErrorCode::InvalidState` if the peer does not
+    # support datagrams, and with `ErrorCode::InvalidArgument` if it does not
+    # accept such large ones. The connection remains usable.
+    def write_datagram(dest : Bytes, data : Bytes, timestamp : UInt64 = Ngtcp2.timestamp,
+                       *, id : UInt64 = 0_u64, more : Bool = false, padding : Bool = false) : WriteResult
+      write_datagram(dest, {data}, timestamp, id: id, more: more, padding: padding)
     end
 
-    # Processes timer expiration at *timestamp* (retransmissions, idle timeout, handshake timeout).
-    #
-    # Raises `Ngtcp2::Error` if the connection has timed out or encountered a fatal error.
-    #
-    # ```
-    # if now >= connection.expiry
-    #   connection.handle_expiry(now)
-    # end
-    # ```
-    def handle_expiry(timestamp : UInt64)
-      Log.trace { "Handling connection expiry at timestamp #{timestamp}" }
-      result = LibNgtcp2.ngtcp2_conn_handle_expiry(@handle, timestamp)
-      Ngtcp2.check_error(result) if result < 0
+    # Same as above, with the data in up to `MAX_CHUNKS` pieces.
+    def write_datagram(dest : Bytes, data : Indexable(Bytes), timestamp : UInt64 = Ngtcp2.timestamp,
+                       *, id : UInt64 = 0_u64, more : Bool = false, padding : Bool = false) : WriteResult
+      flags = 0_u32
+      flags |= LibNgtcp2::WRITE_DATAGRAM_FLAG_MORE if more
+      flags |= LibNgtcp2::WRITE_DATAGRAM_FLAG_PADDING if padding
+      vectors, count, _ = vectors(data)
+      accepted = 0
+      status = call_writer(dest, timestamp) do |conn, now|
+        LibNgtcp2.conn_writev_datagram(conn, out_path, LibNgtcp2::PKT_INFO_VERSION, pointerof(@packet_info),
+          dest, dest.size, pointerof(accepted), flags, id, vectors, count, now)
+      end
+      result(dest, status, nil, false, accepted != 0)
     end
 
-    # Returns the current Probe Timeout (PTO) duration in nanoseconds.
-    #
-    # ```
-    # pto_ns = connection.pto
-    # ```
-    def pto : UInt64
-      LibNgtcp2.ngtcp2_conn_get_pto(@handle)
+    private def write(dest : Bytes, stream_id : Int64, data : Indexable(Bytes), flags : UInt32, timestamp : UInt64) : WriteResult
+      vectors, count, total = vectors(data)
+      taken = LibC::SSizeT.new(-1)
+      status = call_writer(dest, timestamp) do |conn, now|
+        written = LibNgtcp2.conn_writev_stream(conn, out_path, LibNgtcp2::PKT_INFO_VERSION, pointerof(@packet_info),
+          dest, dest.size, pointerof(taken), flags, stream_id, vectors, count, now)
+        if taken > 0
+          queue = @send_queues[stream_id] ||= SendQueue.new
+          queue.push(data, taken.to_i32)
+        end
+        written
+      end
+      fin = flags & LibNgtcp2::WRITE_STREAM_FLAG_FIN != 0 && taken == total
+      result(dest, status, taken >= 0 ? taken.to_i32 : nil, fin, false)
     end
 
-    # Set keep-alive timeout
-    #
-    # ```
-    # connection.keep_alive_timeout = 30.seconds
-    # ```
-    def keep_alive_timeout=(duration : Time::Span)
-      LibNgtcp2.ngtcp2_conn_set_keep_alive_timeout(@handle, duration.total_nanoseconds.to_u64)
+    private def write(dest : Bytes, stream_id : Int64, data : Tuple(), flags : UInt32, timestamp : UInt64) : WriteResult
+      status = call_writer(dest, timestamp) do |conn, now|
+        LibNgtcp2.conn_writev_stream(conn, out_path, LibNgtcp2::PKT_INFO_VERSION, pointerof(@packet_info),
+          dest, dest.size, nil, flags, stream_id, nil, 0, now)
+      end
+      result(dest, status, nil, false, false)
     end
 
-    # Get the send quantum
+    private def vectors(data : Indexable(Bytes)) : {StaticArray(LibNgtcp2::Vec, MAX_CHUNKS), Int32, Int64}
+      raise ArgumentError.new("Too many chunks: #{data.size}") if data.size > MAX_CHUNKS
+      vectors = uninitialized StaticArray(LibNgtcp2::Vec, MAX_CHUNKS)
+      count, total = 0, 0_i64
+      data.each do |chunk|
+        next if chunk.empty?
+        vector = LibNgtcp2::Vec.new
+        vector.base = chunk.to_unsafe
+        vector.len = chunk.size
+        vectors[count] = vector
+        count += 1
+        total += chunk.size
+      end
+      {vectors, count, total}
+    end
+
+    private def out_path : LibNgtcp2::Path*
+      pointerof(@packet_path).as(LibNgtcp2::Path*)
+    end
+
+    private def call_writer(dest : Bytes, timestamp : UInt64, & : LibNgtcp2::Conn*, UInt64 -> LibC::SSizeT) : LibC::SSizeT
+      check_buffer(dest)
+      if (incomplete = @coalescing) && (incomplete.to_unsafe != dest.to_unsafe || incomplete.size != dest.size)
+        raise InvalidStateError.new("The current packet is in another buffer")
+      end
+      # A packet has only one timestamp.
+      now = @coalescing ? @last_timestamp : advance(timestamp)
+      status = call(exclusive: true, coalescing: true) do |conn|
+        # The first packet of a client starts the TLS handshake.
+        LibOpenSSLExt.err_clear_error if LibNgtcp2.conn_get_handshake_completed(conn) == 0
+        yield conn, now
+      end
+      status || LibC::SSizeT.new(0)
+    end
+
+    private def result(dest : Bytes, status : LibC::SSizeT, stream_bytes : Int32?, fin : Bool, datagram : Bool) : WriteResult
+      if status >= 0
+        @coalescing = nil
+        return WriteResult.new(WriteStatus::Idle, 0, stream_bytes, fin, datagram) if status == 0
+        @send_path = Path.from(out_path) unless @send_path.same?(out_path)
+        return WriteResult.new(WriteStatus::Packet, status.to_i32, stream_bytes, fin, datagram, @packet_info.ecn)
+      end
+      case status
+      when ErrorCode::WriteMore.value
+        @coalescing = dest
+        WriteResult.new(WriteStatus::More, 0, stream_bytes, fin, datagram)
+      when ErrorCode::StreamDataBlocked.value then WriteResult.new(WriteStatus::StreamDataBlocked)
+      when ErrorCode::StreamShutWrite.value   then WriteResult.new(WriteStatus::StreamShutWrite)
+      when ErrorCode::StreamNotFound.value    then WriteResult.new(WriteStatus::StreamNotFound)
+      else
+        # These two leave the connection, and an incomplete packet, as they were.
+        @coalescing = nil unless status.in?(ErrorCode::InvalidArgument.value, ErrorCode::InvalidState.value)
+        fail(status)
+      end
+    end
+
+    private def check_buffer(dest : Bytes) : Nil
+      return if dest.size >= MIN_UDP_PAYLOAD_SIZE
+      raise ArgumentError.new("Buffer too small: #{dest.size} instead of #{MIN_UDP_PAYLOAD_SIZE} bytes")
+    end
+
+    # Writes the packet that closes the connection, and returns its size: 0 if
+    # there is nothing to send, because the peer closed the connection, or was
+    # never heard of.
     #
-    # Returns the optimal number of bytes to send in a single burst
-    # for packet pacing and congestion control.
+    # Afterwards `#closing?` is true, and `#read_packet` raises `ClosingError`.
+    # Send the packet again from time to time when that happens, and destroy the
+    # connection after three times `#pto`.
     #
-    # This is used to determine how many bytes worth of packets to
-    # coalesce into a single UDP datagram for optimal performance.
+    # Reasons should be short: they are cut off when they do not fit.
+    def write_close(dest : Bytes, info : CloseInfo, timestamp : UInt64 = Ngtcp2.timestamp) : Int32
+      check_buffer(dest)
+      unless info.type.transport? || info.type.application?
+        raise ArgumentError.new("Cannot be sent to the peer: #{info.type}")
+      end
+      native = info.to_native
+      status = call(exclusive: true, coalescing: true) do |conn|
+        LibNgtcp2.conn_write_connection_close(conn, out_path, LibNgtcp2::PKT_INFO_VERSION, pointerof(@packet_info),
+          dest, dest.size, pointerof(native), advance(timestamp))
+      end
+      @coalescing = nil
+      return 0 unless status
+      return 0 if status == ErrorCode::InvalidState.value
+      check(status)
+      if status > 0
+        @local_close ||= info
+        @send_path = Path.from(out_path) unless @send_path.same?(out_path)
+      end
+      status.to_i32
+    end
+
+    # The path along which the last packet written has to be sent.
+    def send_path : Path
+      conn
+      @send_path
+    end
+
+    # When `#handle_expiry` has to be called, in terms of `Ngtcp2.timestamp`. Nil
+    # if there is no need to. It can be in the past, and changes with every
+    # packet read or written.
+    def expiry : UInt64?
+      expiry = LibNgtcp2.conn_get_expiry(conn)
+      expiry unless expiry == UInt64::MAX
+    end
+
+    # Handles the timers that are due. Write packets afterwards.
     #
-    # ```
-    # quantum = connection.send_quantum
-    # # Send up to 'quantum' bytes in this transmission
-    # ```
+    # Raises `IdleTimeoutError` or `HandshakeTimeoutError` if the connection is
+    # over.
+    def handle_expiry(timestamp : UInt64 = Ngtcp2.timestamp) : Nil
+      status = call(exclusive: true) { |conn| LibNgtcp2.conn_handle_expiry(conn, advance(timestamp)) }
+      check(status) if status
+    end
+
+    # The probe timeout: roughly how long the peer may take to answer.
+    def pto : Time::Span
+      Ngtcp2.span(LibNgtcp2.conn_get_pto(conn))
+    end
+
+    # Sends a PING after not receiving anything for this long. Nil, the default,
+    # sends none.
+    def keep_alive_timeout=(timeout : Time::Span?)
+      raise ArgumentError.new("Keep-alive timeout must be positive") if timeout && !timeout.positive?
+      LibNgtcp2.conn_set_keep_alive_timeout(conn, timeout ? Ngtcp2.nanoseconds(timeout) : UInt64::MAX)
+      timeout
+    end
+
+    # How many bytes can be sent in one go without upsetting the network. When
+    # they are sent, call `#update_packet_tx_time`, and wait for `#expiry`.
     def send_quantum : UInt64
-      LibNgtcp2.ngtcp2_conn_get_send_quantum(@handle)
+      LibNgtcp2.conn_get_send_quantum(conn).to_u64
     end
 
-    # Get maximum TX UDP payload size
-    #
-    # Returns the maximum UDP payload size for transmission.
-    # This value is determined by path MTU discovery and
-    # transport parameters.
-    #
-    # ```
-    # max_size = connection.max_tx_udp_payload_size
-    # buffer = Bytes.new(max_size)
-    # ```
-    def max_tx_udp_payload_size : UInt64
-      LibNgtcp2.ngtcp2_conn_get_max_tx_udp_payload_size(@handle)
-    end
-
-    # Update packet transmission time
-    #
-    # Updates the internal tracking of when packets were transmitted.
-    # This helps maintain accurate RTT measurements and pacing.
-    #
-    # Parameters:
-    # - pkt_tx_time: The timestamp when the packet was actually sent
-    #
-    # ```
-    # connection.update_pkt_tx_time(current_timestamp)
-    # ```
-    def update_pkt_tx_time(pkt_tx_time : UInt64) : Nil
-      LibNgtcp2.ngtcp2_conn_update_pkt_tx_time(@handle, pkt_tx_time)
-    end
-
-    # Get connection timestamp
-    #
-    # Returns the connection's internal timestamp, which is updated
-    # via various read/write operations.
-    #
-    # ```
-    # ts = connection.timestamp
-    # ```
-    def timestamp : UInt64
-      LibNgtcp2.ngtcp2_conn_get_timestamp(@handle)
-    end
-
-    # Connection Close
-
-    # Writes a `CONNECTION_CLOSE` packet into *buffer* using *ccerr* and returns the bytes written.
-    #
-    # Raises `Ngtcp2::Error` on failure.
-    #
-    # ```
-    # ccerr = Ngtcp2::ConnectionCloseError.new.set_application_error(0_u64, "Closing")
-    # buf = Bytes.new(1452)
-    # written = connection.write_connection_close(path, buf, ccerr, timestamp)
-    # socket.send(buf[0, written]) if written > 0
-    # ```
-    def write_connection_close(
-      path : PathStorage,
-      buffer : Bytes,
-      ccerr : ConnectionCloseError,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : Int32
-      Log.info { "Writing connection close packet (error_code=#{ccerr.error_code})" }
-      written = LibNgtcp2.ngtcp2_conn_write_connection_close_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        ccerr.to_unsafe,
-        timestamp
-      )
-      Ngtcp2.check_error(written.to_i32) if written < 0
-      written.to_i32
-    end
-
-    # Writes multiple coalesced QUIC packets for UDP GSO (Generic Segmentation Offload).
-    #
-    # Invokes *write_pkt* to fill individual packets into *buffer* and returns
-    # `{total_bytes_written, gso_segment_size}`. Raises `Ngtcp2::Error` on failure.
-    #
-    # ```
-    # written, gsolen = connection.write_aggregate_pkt(path, buffer, write_cb, timestamp)
-    # ```
-    def write_aggregate_pkt(
-      path : PathStorage,
-      buffer : Bytes,
-      write_pkt : LibNgtcp2::WritePkt,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : {Int32, Int32}
-      gsolen = LibC::SizeT.zero
-
-      written = LibNgtcp2.ngtcp2_conn_write_aggregate_pkt_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        pointerof(gsolen),
-        write_pkt,
-        timestamp
-      )
-
-      Ngtcp2.check_error(written.to_i32) if written < 0
-      {written.to_i32, gsolen.to_i32}
-    end
-
-    # Writes up to *num_pkts* coalesced QUIC packets for UDP GSO.
-    #
-    # If *num_pkts* is `0`, writes as many packets as fit in *buffer*. Returns
-    # `{total_bytes_written, gso_segment_size}` and raises `Ngtcp2::Error` on failure.
-    #
-    # ```
-    # written, gsolen = connection.write_aggregate_pkt2(path, buffer, write_cb, 16, timestamp)
-    # ```
-    def write_aggregate_pkt2(
-      path : PathStorage,
-      buffer : Bytes,
-      write_pkt : LibNgtcp2::WritePkt,
-      num_pkts : Int32,
-      timestamp : UInt64,
-      pkt_info : PacketInfo? = nil,
-    ) : {Int32, Int32}
-      gsolen = LibC::SizeT.zero
-
-      written = LibNgtcp2.ngtcp2_conn_write_aggregate_pkt2_versioned(
-        @handle,
-        path.path,
-        LibNgtcp2::NGTCP2_PKT_INFO_VERSION,
-        pkt_info ? pkt_info.to_unsafe : Pointer(LibNgtcp2::PktInfo).null,
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        pointerof(gsolen),
-        write_pkt,
-        LibC::SizeT.new(num_pkts),
-        timestamp
-      )
-
-      Ngtcp2.check_error(written.to_i32) if written < 0
-      {written.to_i32, gsolen.to_i32}
+    # Starts pacing: computes when the next burst of packets may be sent.
+    def update_packet_tx_time(timestamp : UInt64 = Ngtcp2.timestamp) : Nil
+      call { |conn| LibNgtcp2.conn_update_pkt_tx_time(conn, advance(timestamp)) }
     end
   end
 end

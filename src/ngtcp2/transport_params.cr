@@ -1,559 +1,232 @@
-require "./preferred_address"
-require "./version_info"
-
 module Ngtcp2
-  # Crystal wrapper for `ngtcp2_transport_params` with a fluent builder pattern.
+  # QUIC transport parameters (RFC 9000 section 18.2): what an endpoint tells
+  # its peer about its limits. Used for the local ones when creating a
+  # `Connection`, and returned by `Connection#remote_transport_params`.
   #
-  # Configures QUIC transport parameters negotiated during the TLS handshake,
-  # including idle timeout, stream concurrency limits, flow control windows,
-  # datagram support, preferred addresses, and version information.
+  # The defaults of all stream and data limits are zero, as in the RFC, so a
+  # peer cannot send anything until they are set.
   #
   # ```
   # params = Ngtcp2::TransportParams.new
-  #   .max_idle_timeout(30.seconds)
-  #   .max_data(10_485_760_u64)
-  #   .max_streams_bidi(100_u64)
-  #   .max_streams_uni(100_u64)
+  # params.initial_max_data = 1_048_576
+  # params.initial_max_stream_data_bidi_remote = 262_144
+  # params.initial_max_streams_bidi = 100
+  # params.max_idle_timeout = 30.seconds
   # ```
+  #
+  # Connection IDs and version information are filled in by the connection. A
+  # `TransportParams` can be shared by any number of connections: they copy it.
   class TransportParams
-    @params : LibNgtcp2::TransportParams
+    # The most connection IDs ngtcp2 can store for a peer.
+    MAX_ACTIVE_CONNECTION_ID_LIMIT = 8
 
-    # Creates a new `TransportParams` initialized with ngtcp2 library defaults.
-    #
-    # ```
-    # params = Ngtcp2::TransportParams.new
-    # ```
+    @native : LibNgtcp2::TransportParams
+
     def initialize
-      @params = LibNgtcp2::TransportParams.new
-      LibNgtcp2.ngtcp2_transport_params_default_versioned(LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION, pointerof(@params))
-    end
-
-    # Set the maximum idle timeout
-    #
-    # ```
-    # params.max_idle_timeout(30.seconds)
-    # ```
-    def max_idle_timeout(duration : Time::Span) : self
-      @params.max_idle_timeout = duration.total_nanoseconds.to_u64
-      self
-    end
-
-    # Returns the configured maximum idle timeout as a `Time::Span`.
-    #
-    # ```
-    # params.max_idle_timeout
-    # ```
-    def max_idle_timeout : Time::Span
-      Time::Span.new(nanoseconds: @params.max_idle_timeout.to_i64)
-    end
-
-    # Set the maximum number of bidirectional streams
-    #
-    # ```
-    # params.max_streams_bidi(100)
-    # ```
-    def max_streams_bidi(count : UInt64) : self
-      @params.initial_max_streams_bidi = count
-      self
-    end
-
-    # Returns the initial maximum number of peer-initiated bidirectional streams.
-    #
-    # ```
-    # params.max_streams_bidi
-    # ```
-    def max_streams_bidi : UInt64
-      @params.initial_max_streams_bidi
-    end
-
-    # Set the maximum number of unidirectional streams
-    #
-    # ```
-    # params.max_streams_uni(100)
-    # ```
-    def max_streams_uni(count : UInt64) : self
-      @params.initial_max_streams_uni = count
-      self
-    end
-
-    # Returns the initial maximum number of peer-initiated unidirectional streams.
-    #
-    # ```
-    # params.max_streams_uni
-    # ```
-    def max_streams_uni : UInt64
-      @params.initial_max_streams_uni
-    end
-
-    # Set the maximum stream data for bidirectional streams (local)
-    #
-    # ```
-    # params.max_stream_data_bidi_local(1_048_576) # 1MB
-    # ```
-    def max_stream_data_bidi_local(size : UInt64) : self
-      @params.initial_max_stream_data_bidi_local = size
-      self
-    end
-
-    # Returns the initial flow control window for locally-initiated bidirectional streams.
-    #
-    # ```
-    # params.max_stream_data_bidi_local
-    # ```
-    def max_stream_data_bidi_local : UInt64
-      @params.initial_max_stream_data_bidi_local
-    end
-
-    # Set the maximum stream data for bidirectional streams (remote)
-    #
-    # ```
-    # params.max_stream_data_bidi_remote(1_048_576) # 1MB
-    # ```
-    def max_stream_data_bidi_remote(size : UInt64) : self
-      @params.initial_max_stream_data_bidi_remote = size
-      self
-    end
-
-    # Returns the initial flow control window for peer-initiated bidirectional streams.
-    #
-    # ```
-    # params.max_stream_data_bidi_remote
-    # ```
-    def max_stream_data_bidi_remote : UInt64
-      @params.initial_max_stream_data_bidi_remote
-    end
-
-    # Set the maximum stream data for unidirectional streams
-    #
-    # ```
-    # params.max_stream_data_uni(1_048_576) # 1MB
-    # ```
-    def max_stream_data_uni(size : UInt64) : self
-      @params.initial_max_stream_data_uni = size
-      self
-    end
-
-    # Returns the initial flow control window for peer-initiated unidirectional streams.
-    #
-    # ```
-    # params.max_stream_data_uni
-    # ```
-    def max_stream_data_uni : UInt64
-      @params.initial_max_stream_data_uni
-    end
-
-    # Set the connection-wide maximum data
-    #
-    # ```
-    # params.max_data(10_485_760) # 10MB
-    # ```
-    def max_data(size : UInt64) : self
-      @params.initial_max_data = size
-      self
-    end
-
-    # Returns the initial connection-wide flow control limit in bytes.
-    #
-    # ```
-    # params.max_data
-    # ```
-    def max_data : UInt64
-      @params.initial_max_data
-    end
-
-    # Set the maximum datagram frame size
-    #
-    # ```
-    # params.max_datagram_frame_size(1200)
-    # ```
-    def max_datagram_frame_size(size : UInt64) : self
-      @params.max_datagram_frame_size = size
-      self
-    end
-
-    # Returns the maximum accepted QUIC `DATAGRAM` frame size in bytes (`0` disables datagrams).
-    #
-    # ```
-    # params.max_datagram_frame_size
-    # ```
-    def max_datagram_frame_size : UInt64
-      @params.max_datagram_frame_size
-    end
-
-    # Set the original destination connection ID (for servers)
-    #
-    # ```
-    # params.original_dcid(connection_id)
-    # ```
-    def original_dcid(cid : ConnectionID) : self
-      @params.original_dcid_present = 1_u8
-      cid_bytes = cid.to_bytes
-      @params.original_dcid.datalen = cid_bytes.size.to_u64
-      cid_bytes.each_with_index { |byte, index| @params.original_dcid.data[index] = byte }
-      self
-    end
-
-    # Clears the `original_destination_connection_id` transport parameter.
-    #
-    # ```
-    # params.clear_original_dcid
-    # ```
-    def clear_original_dcid : self
-      @params.original_dcid_present = 0_u8
-      self
-    end
-
-    # Returns `true` if `original_destination_connection_id` is present.
-    #
-    # ```
-    # params.original_dcid_present?
-    # ```
-    def original_dcid_present? : Bool
-      @params.original_dcid_present != 0
-    end
-
-    # Set whether to grease the QUIC bit
-    #
-    # ```
-    # params.grease_quic_bit(false)
-    # ```
-    def grease_quic_bit(enabled : Bool) : self
-      @params.grease_quic_bit = enabled ? 1_u8 : 0_u8
-      self
-    end
-
-    # Returns `true` if the `grease_quic_bit` transport parameter is enabled.
-    #
-    # ```
-    # params.grease_quic_bit?
-    # ```
-    def grease_quic_bit? : Bool
-      @params.grease_quic_bit != 0
-    end
-
-    # Set the maximum UDP payload size
-    #
-    # ```
-    # params.max_udp_payload_size(1500)
-    # ```
-    def max_udp_payload_size(size : UInt64) : self
-      @params.max_udp_payload_size = size
-      self
-    end
-
-    # Returns the maximum UDP payload size in bytes accepted by this endpoint.
-    #
-    # ```
-    # params.max_udp_payload_size
-    # ```
-    def max_udp_payload_size : UInt64
-      @params.max_udp_payload_size
-    end
-
-    # Set the active connection ID limit
-    #
-    # ```
-    # params.active_connection_id_limit(8)
-    # ```
-    def active_connection_id_limit(limit : UInt64) : self
-      @params.active_connection_id_limit = limit
-      self
-    end
-
-    # Returns the maximum number of active connection IDs this endpoint will store.
-    #
-    # ```
-    # params.active_connection_id_limit
-    # ```
-    def active_connection_id_limit : UInt64
-      @params.active_connection_id_limit
-    end
-
-    # Set the ACK delay exponent
-    #
-    # ```
-    # params.ack_delay_exponent(3)
-    # ```
-    def ack_delay_exponent(exponent : UInt64) : self
-      @params.ack_delay_exponent = exponent
-      self
-    end
-
-    # Returns the exponent used to decode ACK delay values in `ACK` frames.
-    #
-    # ```
-    # params.ack_delay_exponent
-    # ```
-    def ack_delay_exponent : UInt64
-      @params.ack_delay_exponent
-    end
-
-    # Set the maximum ACK delay
-    #
-    # ```
-    # params.max_ack_delay(25.milliseconds)
-    # ```
-    def max_ack_delay(duration : Time::Span) : self
-      @params.max_ack_delay = duration.total_nanoseconds.to_u64
-      self
-    end
-
-    # Returns the maximum amount of time this endpoint will delay sending ACKs.
-    #
-    # ```
-    # params.max_ack_delay
-    # ```
-    def max_ack_delay : Time::Span
-      Time::Span.new(nanoseconds: @params.max_ack_delay.to_i64)
-    end
-
-    # Set whether to disable active migration
-    #
-    # ```
-    # params.disable_active_migration(true)
-    # ```
-    def disable_active_migration(disable : Bool) : self
-      @params.disable_active_migration = disable ? 1_u8 : 0_u8
-      self
-    end
-
-    # Returns `true` if active connection migration is disabled.
-    #
-    # ```
-    # params.disable_active_migration?
-    # ```
-    def disable_active_migration? : Bool
-      @params.disable_active_migration != 0
-    end
-
-    # Set the initial source connection ID
-    #
-    # ```
-    # params.initial_scid(connection_id)
-    # ```
-    def initial_scid(cid : ConnectionID) : self
-      @params.initial_scid_present = 1_u8
-      cid_bytes = cid.to_bytes
-      @params.initial_scid.datalen = cid_bytes.size.to_u64
-      cid_bytes.each_with_index { |byte, index| @params.initial_scid.data[index] = byte }
-      self
-    end
-
-    # Clears the `initial_source_connection_id` transport parameter.
-    #
-    # ```
-    # params.clear_initial_scid
-    # ```
-    def clear_initial_scid : self
-      @params.initial_scid_present = 0_u8
-      self
-    end
-
-    # Returns `true` if `initial_source_connection_id` is present.
-    #
-    # ```
-    # params.initial_scid_present?
-    # ```
-    def initial_scid_present? : Bool
-      @params.initial_scid_present != 0
-    end
-
-    # Set the retry source connection ID
-    #
-    # ```
-    # params.retry_scid(connection_id)
-    # ```
-    def retry_scid(cid : ConnectionID) : self
-      @params.retry_scid_present = 1_u8
-      cid_bytes = cid.to_bytes
-      @params.retry_scid.datalen = cid_bytes.size.to_u64
-      cid_bytes.each_with_index { |byte, index| @params.retry_scid.data[index] = byte }
-      self
-    end
-
-    # Clears the `retry_source_connection_id` transport parameter.
-    #
-    # ```
-    # params.clear_retry_scid
-    # ```
-    def clear_retry_scid : self
-      @params.retry_scid_present = 0_u8
-      self
-    end
-
-    # Returns `true` if `retry_source_connection_id` is present.
-    #
-    # ```
-    # params.retry_scid_present?
-    # ```
-    def retry_scid_present? : Bool
-      @params.retry_scid_present != 0
-    end
-
-    # Set the stateless reset token
-    #
-    # ```
-    # params.stateless_reset_token(token_bytes)
-    # ```
-    def stateless_reset_token(token : Bytes) : self
-      raise ArgumentError.new("Token must be 16 bytes") unless token.size == 16
-      @params.stateless_reset_token_present = 1_u8
-      16.times { |i| @params.stateless_reset_token[i] = token[i] }
-      self
-    end
-
-    # Clears the `stateless_reset_token` transport parameter.
-    #
-    # ```
-    # params.clear_stateless_reset_token
-    # ```
-    def clear_stateless_reset_token : self
-      @params.stateless_reset_token_present = 0_u8
-      self
-    end
-
-    # Returns `true` if a `stateless_reset_token` is present.
-    #
-    # ```
-    # params.stateless_reset_token_present?
-    # ```
-    def stateless_reset_token_present? : Bool
-      @params.stateless_reset_token_present != 0
-    end
-
-    # Set the preferred address
-    #
-    # Sets the server's preferred address for NAT rebinding support.
-    #
-    # ```
-    # ipv4_addr = Socket::IPAddress.new("192.0.2.1", 4433)
-    # ipv6_addr = Socket::IPAddress.new("2001:db8::1", 4433)
-    # cid = ConnectionID.random(8)
-    # token = Random::Secure.random_bytes(16)
-    #
-    # pref_addr = PreferredAddress.new(
-    #   cid: cid,
-    #   ipv4: ipv4_addr,
-    #   ipv6: ipv6_addr,
-    #   stateless_reset_token: token
-    # )
-    # params.preferred_addr(pref_addr)
-    # ```
-    def preferred_addr(addr : PreferredAddress) : self
-      @params.preferred_addr = addr.to_lib
-      @params.preferred_addr_present = 1_u8
-      self
-    end
-
-    # Clears the `preferred_address` transport parameter.
-    #
-    # ```
-    # params.clear_preferred_addr
-    # ```
-    def clear_preferred_addr : self
-      @params.preferred_addr_present = 0_u8
-      self
-    end
-
-    # Returns `true` if a `preferred_address` is present.
-    #
-    # ```
-    # params.preferred_addr_present?
-    # ```
-    def preferred_addr_present? : Bool
-      @params.preferred_addr_present != 0
-    end
-
-    # Set version information
-    #
-    # Sets version negotiation information for this connection.
-    #
-    # ```
-    # ver_info = VersionInfo.new(
-    #   chosen_version: LibNgtcp2::NGTCP2_PROTO_VER_V1,
-    #   available_versions: [
-    #     LibNgtcp2::NGTCP2_PROTO_VER_V1,
-    #     LibNgtcp2::NGTCP2_PROTO_VER_V2,
-    #   ]
-    # )
-    # params.version_info(ver_info)
-    # ```
-    def version_info(info : VersionInfo) : self
-      @params.version_info = info.to_lib
-      @params.version_info_present = 1_u8
-      self
-    end
-
-    # Clears the `version_information` transport parameter.
-    #
-    # ```
-    # params.clear_version_info
-    # ```
-    def clear_version_info : self
-      @params.version_info_present = 0_u8
-      self
-    end
-
-    # Returns `true` if `version_information` is present.
-    #
-    # ```
-    # params.version_info_present?
-    # ```
-    def version_info_present? : Bool
-      @params.version_info_present != 0
+      @native = uninitialized LibNgtcp2::TransportParams
+      LibNgtcp2.transport_params_default(LibNgtcp2::TRANSPORT_PARAMS_VERSION, pointerof(@native))
     end
 
     # :nodoc:
-    # Returns a pointer to the underlying `LibNgtcp2::TransportParams` struct for FFI integration.
-    #
-    # ```
-    # raw_ptr = params.to_unsafe
-    # ```
-    def to_unsafe : Pointer(LibNgtcp2::TransportParams)
-      pointerof(@params)
+    def initialize(@native : LibNgtcp2::TransportParams)
+      # Points into memory of the connection.
+      @native.version_info = LibNgtcp2::VersionInfo.new
+      @native.version_info_present = 0
     end
 
-    # Encode transport parameters to wire format
-    #
-    # Returns the encoded transport parameters as Bytes, or nil on error.
-    #
-    # ```
-    # params = TransportParams.new.max_idle_timeout(30.seconds)
-    # if encoded = params.encode
-    #   # Send encoded params over the wire
-    # end
-    # ```
-    def encode : Bytes?
-      buffer = Bytes.new(512) # Max typical transport params size
-      written = LibNgtcp2.ngtcp2_transport_params_encode_versioned(
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION,
-        pointerof(@params)
-      )
-      return if written < 0
-      buffer[0, written]
+    private macro limit(name, doc)
+      # {{ doc.id }}
+      def {{ name.id }} : UInt64
+        @native.{{ name.id }}
+      end
+
+      def {{ name.id }}=(value : Int)
+        @native.{{ name.id }} = Ngtcp2.varint(value, {{ name.id.stringify }})
+        value
+      end
     end
 
-    # Decode transport parameters from wire format
+    limit initial_max_data, "How many bytes the peer may send on all streams together."
+    limit initial_max_stream_data_bidi_local, "How many bytes the peer may send on a bidirectional stream opened by the endpoint that sent these parameters."
+    limit initial_max_stream_data_bidi_remote, "How many bytes the peer may send on a bidirectional stream it opened."
+    limit initial_max_stream_data_uni, "How many bytes the peer may send on a unidirectional stream."
+
+    private macro stream_limit(name, doc)
+      # {{ doc.id }}
+      def {{ name.id }} : UInt64
+        @native.{{ name.id }}
+      end
+
+      def {{ name.id }}=(value : Int)
+        raise ArgumentError.new("{{ name.id }} out of range: #{value}") unless 0 <= value <= 1_i64 << 60
+        @native.{{ name.id }} = value.to_u64
+        value
+      end
+    end
+
+    stream_limit initial_max_streams_bidi, "How many bidirectional streams the peer may open."
+    stream_limit initial_max_streams_uni, "How many unidirectional streams the peer may open."
+
+    # How long the connection may be idle before it is dropped. Nil means
+    # forever. The smaller value of the two endpoints counts.
+    def max_idle_timeout : Time::Span?
+      Ngtcp2.span(@native.max_idle_timeout) unless @native.max_idle_timeout == 0
+    end
+
+    def max_idle_timeout=(value : Time::Span?)
+      @native.max_idle_timeout = value ? Ngtcp2.nanoseconds(value) : 0_u64
+      value
+    end
+
+    # The largest UDP payload this endpoint is willing to receive.
+    def max_udp_payload_size : UInt64
+      @native.max_udp_payload_size
+    end
+
+    def max_udp_payload_size=(value : Int)
+      unless MIN_UDP_PAYLOAD_SIZE <= value <= MAX_UDP_PAYLOAD_SIZE
+        raise ArgumentError.new("max_udp_payload_size out of range: #{value}")
+      end
+      @native.max_udp_payload_size = value.to_u64
+      value
+    end
+
+    # How many connection IDs this endpoint stores for its peer, 2 to 8.
+    def active_connection_id_limit : UInt64
+      @native.active_connection_id_limit
+    end
+
+    def active_connection_id_limit=(value : Int)
+      unless 2 <= value <= MAX_ACTIVE_CONNECTION_ID_LIMIT
+        raise ArgumentError.new("active_connection_id_limit out of range: #{value}")
+      end
+      @native.active_connection_id_limit = value.to_u64
+      value
+    end
+
+    # The power of two by which ACK delays are scaled, at most 20.
+    def ack_delay_exponent : UInt64
+      @native.ack_delay_exponent
+    end
+
+    def ack_delay_exponent=(value : Int)
+      raise ArgumentError.new("ack_delay_exponent out of range: #{value}") unless 0 <= value <= 20
+      @native.ack_delay_exponent = value.to_u64
+      value
+    end
+
+    # The longest this endpoint delays an ACK; less than 2^14 milliseconds.
+    def max_ack_delay : Time::Span
+      Ngtcp2.span(@native.max_ack_delay)
+    end
+
+    def max_ack_delay=(value : Time::Span)
+      unless Time::Span.zero <= value < (1 << 14).milliseconds
+        raise ArgumentError.new("max_ack_delay out of range: #{value}")
+      end
+      @native.max_ack_delay = Ngtcp2.nanoseconds(value)
+      value
+    end
+
+    # The largest DATAGRAM frame (RFC 9221) this endpoint accepts, including its
+    # header. Zero, the default, means datagrams are not supported.
+    def max_datagram_frame_size : UInt64
+      @native.max_datagram_frame_size
+    end
+
+    def max_datagram_frame_size=(value : Int)
+      @native.max_datagram_frame_size = Ngtcp2.varint(value, "max_datagram_frame_size")
+      value
+    end
+
+    # Asks the peer not to migrate to another address, except to the
+    # `#preferred_address`.
+    def disable_active_migration? : Bool
+      @native.disable_active_migration != 0
+    end
+
+    def disable_active_migration=(value : Bool)
+      @native.disable_active_migration = value ? 1_u8 : 0_u8
+      value
+    end
+
+    # Allows the peer to send packets with a cleared fixed bit (RFC 9287).
+    def grease_quic_bit? : Bool
+      @native.grease_quic_bit != 0
+    end
+
+    def grease_quic_bit=(value : Bool)
+      @native.grease_quic_bit = value ? 1_u8 : 0_u8
+      value
+    end
+
+    # An address the client should migrate to. Only servers can set it.
+    def preferred_address : PreferredAddress?
+      PreferredAddress.from(pointerof(@native.@preferred_addr)) unless @native.preferred_addr_present == 0
+    end
+
+    def preferred_address=(value : PreferredAddress?)
+      if value
+        @native.preferred_addr = value.to_native
+        @native.preferred_addr_present = 1
+      else
+        @native.preferred_addr = LibNgtcp2::PreferredAddr.new
+        @native.preferred_addr_present = 0
+      end
+      value
+    end
+
+    # The token that lets clients recognize a stateless reset of the connection
+    # ID chosen during the handshake. Only servers can set it;
+    # `Connection.server` derives it when given a `TokenSecret`.
+    def stateless_reset_token : StatelessResetToken?
+      StatelessResetToken.new(@native.stateless_reset_token) unless @native.stateless_reset_token_present == 0
+    end
+
+    def stateless_reset_token=(value : StatelessResetToken?)
+      @native.stateless_reset_token = value ? value.to_static_array : StaticArray(UInt8, 16).new(0_u8)
+      @native.stateless_reset_token_present = value ? 1_u8 : 0_u8
+      value
+    end
+
+    # The destination connection ID of the client's first Initial packet, as
+    # sent by a server.
+    def original_destination_connection_id : ConnectionID?
+      ConnectionID.new(@native.original_dcid) unless @native.original_dcid_present == 0
+    end
+
+    # The source connection ID the endpoint used during the handshake.
+    def initial_source_connection_id : ConnectionID?
+      ConnectionID.new(@native.initial_scid) unless @native.initial_scid_present == 0
+    end
+
+    # The source connection ID of the Retry packet, as sent by a server.
+    def retry_source_connection_id : ConnectionID?
+      ConnectionID.new(@native.retry_scid) unless @native.retry_scid_present == 0
+    end
+
+    # :nodoc:
     #
-    # Returns a new TransportParams instance, or nil on error.
+    # A copy for creating a connection. ngtcp2 aborts the process if
+    # `initial_scid` is present, which it is when these came from a connection.
+    def to_native : LibNgtcp2::TransportParams
+      native = @native
+      native.original_dcid_present = 0
+      native.initial_scid_present = 0
+      native.retry_scid_present = 0
+      native
+    end
+
+    # :nodoc:
     #
-    # ```
-    # if params = TransportParams.decode(wire_data)
-    #   puts "Max idle timeout: #{params.max_idle_timeout}"
-    # end
-    # ```
-    def self.decode(data : Bytes) : TransportParams?
-      params = TransportParams.new
-      result = LibNgtcp2.ngtcp2_transport_params_decode_versioned(
-        LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION,
-        params.to_unsafe,
-        data.to_unsafe,
-        LibC::SizeT.new(data.size)
-      )
-      return if result != 0
-      params
+    # The parameters that a client remembers for 0-RTT (RFC 9000 section 7.4.1).
+    # A server must not accept early data from a session created under others.
+    def write_early_data_context(io : IO) : Nil
+      {initial_max_data, initial_max_stream_data_bidi_local, initial_max_stream_data_bidi_remote,
+       initial_max_stream_data_uni, initial_max_streams_bidi, initial_max_streams_uni,
+       active_connection_id_limit, max_datagram_frame_size, @native.disable_active_migration.to_u64}.each do |value|
+        io.write_bytes(value, IO::ByteFormat::BigEndian)
+      end
     end
   end
 end

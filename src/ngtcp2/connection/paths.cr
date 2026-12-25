@@ -1,164 +1,90 @@
 module Ngtcp2
   class Connection
-    # Connection Migration
-
-    # Initiate connection migration to a new path
-    #
-    # This starts the path validation process for the new path.
-    #
-    # ```
-    # new_path = PathStorage.new(new_local, new_remote)
-    # connection.initiate_migration(new_path, timestamp)
-    # ```
-    def initiate_migration(path : PathStorage, timestamp : UInt64)
-      result = LibNgtcp2.ngtcp2_conn_initiate_migration(@handle, path.path, timestamp)
-      Ngtcp2.check_error(result, "Failed to initiate migration")
+    # The path in use.
+    def path : Path
+      Path.from(LibNgtcp2.conn_get_path(conn))
     end
 
-    # Initiate immediate path migration without validation
+    # For clients: validates *path*, which starts at another local address, and
+    # moves the connection to it if it works. The old path stays in use until
+    # then. `Callbacks#on_path_validation` tells the result.
     #
-    # Unlike `initiate_migration`, this performs migration without
-    # path validation. This should only be used when the peer has
-    # validated the path already (e.g., through PMTUD or explicit
-    # path validation).
-    #
-    # Parameters:
-    # - path: The new path to migrate to
-    # - timestamp: Current timestamp
-    #
-    # ```
-    # new_path = PathStorage.new(new_local, new_remote)
-    # connection.initiate_immediate_migration(new_path, timestamp)
-    # ```
-    def initiate_immediate_migration(path : PathStorage, timestamp : UInt64)
-      result = LibNgtcp2.ngtcp2_conn_initiate_immediate_migration(@handle, path.path, timestamp)
-      Ngtcp2.check_error(result, "Failed to initiate immediate migration")
+    # Raises `LibraryError` if the handshake is not confirmed, the server forbids
+    # migration, or there is no unused connection ID.
+    def migrate(path : Path, timestamp : UInt64 = Ngtcp2.timestamp) : Nil
+      migrate { |conn| LibNgtcp2.conn_initiate_migration(conn, path, advance(timestamp)) }
     end
 
-    # Set user data for the current path
-    #
-    # This attaches application-specific data to the current path.
-    # Useful for tracking path-specific context during connection
-    # migration.
-    #
-    # Parameters:
-    # - user_data: Pointer to application data
-    #
-    # ```
-    # path_context = MyPathContext.new
-    # connection.path_user_data = Box.box(path_context)
-    # ```
-    def path_user_data=(user_data : Void*)
-      LibNgtcp2.ngtcp2_conn_set_path_user_data(@handle, user_data)
+    # Same as `#migrate`, but uses *path* right away, and validates it in the
+    # meantime. For when the old path is known to be gone.
+    def migrate_immediately(path : Path, timestamp : UInt64 = Ngtcp2.timestamp) : Nil
+      migrate { |conn| LibNgtcp2.conn_initiate_immediate_migration(conn, path, advance(timestamp)) }
     end
 
-    # Set the local address for this connection
-    #
-    # ```
-    # local_addr = Socket::IPAddress.new("127.0.0.1", 8080)
-    # connection.local_addr = local_addr
-    # ```
-    def local_addr=(addr : Socket::IPAddress)
-      addr_struct = LibNgtcp2::Addr.new
-      addr_struct.addr = addr.to_unsafe
-      addr_struct.addrlen = addr.size
-      LibNgtcp2.ngtcp2_conn_set_local_addr(@handle, pointerof(addr_struct))
+    private def migrate(& : LibNgtcp2::Conn* -> Int32) : Nil
+      raise InvalidStateError.new("Only clients can migrate") if server?
+      status = call(exclusive: true) { |conn| yield conn }
+      check(status) if status
     end
 
-    # Returns a pointer to the connection's current `LibNgtcp2::Path` structure.
-    #
-    # ```
-    # current_path = connection.path
-    # ```
-    def path : Pointer(LibNgtcp2::Path)
-      LibNgtcp2.ngtcp2_conn_get_path(@handle)
+    # Changes the local address of the path in use, without validation. This is
+    # for clients whose socket is bound to a wildcard address and learn the actual
+    # one later.
+    def local_address=(address : Socket::IPAddress)
+      current = path
+      addr = LibNgtcp2::Addr.new
+      # Keeps the native address alive during the call.
+      replacement = Path.new(address, current.remote)
+      addr = replacement.to_unsafe.value.local
+      call(exclusive: true) { |conn| LibNgtcp2.conn_set_local_addr(conn, pointerof(addr)) }
+      @send_path = replacement
+      address
     end
 
-    # Get the maximum UDP payload size for the current path
-    #
-    # ```
-    # max_size = connection.path_max_tx_udp_payload_size
-    # ```
-    def path_max_tx_udp_payload_size : Int32
-      LibNgtcp2.ngtcp2_conn_get_path_max_tx_udp_payload_size(@handle).to_i
+    # The connection IDs that packets for this connection can be addressed to. A
+    # server that routes packets also needs
+    # `#original_destination_connection_id`.
+    def source_connection_ids : Array(ConnectionID)
+      conn = self.conn
+      cids = Array(LibNgtcp2::CID).new(LibNgtcp2.conn_get_scid(conn, nil)) { LibNgtcp2::CID.new }
+      LibNgtcp2.conn_get_scid(conn, cids)
+      cids.map { |cid| ConnectionID.new(cid) }
     end
 
-    # Connection ID Queries
-
-    # Get the destination connection ID
-    #
-    # Returns the current destination CID as a ConnectionID.
-    #
-    # ```
-    # dcid = connection.dcid
-    # puts "DCID: #{dcid.to_hex}"
-    # ```
-    def dcid : ConnectionID
-      cid_ptr = LibNgtcp2.ngtcp2_conn_get_dcid(@handle)
-      ConnectionID.from_pointer(cid_ptr)
+    # The peer's connection ID in use.
+    def destination_connection_id : ConnectionID
+      ConnectionID.new(LibNgtcp2.conn_get_dcid(conn).value)
     end
 
-    # Get the source connection IDs
-    #
-    # Returns an array of source connection IDs.
-    #
-    # ```
-    # scids = connection.scid
-    # scids.each { |cid| puts "SCID: #{cid.to_hex}" }
-    # ```
-    def scid : Array(ConnectionID)
-      # Allocate buffer for up to 8 CIDs (typical max)
-      buffer = Pointer(LibNgtcp2::CID).malloc(8)
-      count = LibNgtcp2.ngtcp2_conn_get_scid(@handle, buffer, 8)
-
-      result = Array(ConnectionID).new
-      count.times do |i|
-        result << ConnectionID.from_pointer(buffer + i)
+    # The peer's connection IDs in use on any path, with the tokens that the peer
+    # would reset them with.
+    def active_destination_connection_ids : Array({ConnectionID, StatelessResetToken?})
+      conn = self.conn
+      ids = Array(LibNgtcp2::CidToken3).new(LibNgtcp2.conn_get_active_dcid(conn, nil)) { LibNgtcp2::CidToken3.new }
+      LibNgtcp2.conn_get_active_dcid(conn, ids)
+      ids.map do |id|
+        token = StatelessResetToken.new(id.token.data) unless id.token_present == 0
+        {ConnectionID.new(id.cid), token}
       end
-      result
     end
 
-    # Get active destination connection IDs
-    #
-    # Returns an array of currently active destination connection IDs
-    # with their associated metadata (sequence number, path, and
-    # stateless reset token).
-    #
-    # ```
-    # active_dcids = connection.active_dcid
-    # active_dcids.each do |dcid_info|
-    #   puts "Seq: #{dcid_info.sequence}, CID: #{dcid_info.cid.to_hex}"
-    # end
-    # ```
-    def active_dcid : Array(ActiveConnectionID)
-      # Allocate buffer for up to 8 active DCIDs
-      buffer = Slice(LibNgtcp2::CidToken).new(8)
-      count = LibNgtcp2.ngtcp2_conn_get_active_dcid(
-        @handle,
-        buffer.to_unsafe,
-        LibC::SizeT.new(8)
-      )
+    # The connection ID the client made up for its first packet.
+    def original_destination_connection_id : ConnectionID
+      ConnectionID.new(LibNgtcp2.conn_get_client_initial_dcid(conn).value)
+    end
 
-      result = Array(ActiveConnectionID).new
-      count.times do |i|
-        result << ActiveConnectionID.from_cid_token(buffer[i])
+    # The largest UDP payload that is known to work on the current path.
+    def path_max_udp_payload_size : Int32
+      LibNgtcp2.conn_get_path_max_tx_udp_payload_size(conn).to_i32
+    end
+
+    # :nodoc:
+    def generate_connection_id(size : Int32) : {ConnectionID, StatelessResetToken}
+      if callback = @callbacks.new_connection_id
+        return callback.call(self, size)
       end
-      result
-    end
-
-    # Get the client's initial destination connection ID
-    #
-    # Returns the initial DCID that was sent by the client in its
-    # first packet. This is useful for connection validation and
-    # token generation.
-    #
-    # ```
-    # initial_dcid = connection.client_initial_dcid
-    # puts "Client initial DCID: #{initial_dcid.to_hex}"
-    # ```
-    def client_initial_dcid : ConnectionID
-      cid_ptr = LibNgtcp2.ngtcp2_conn_get_client_initial_dcid(@handle)
-      ConnectionID.from_pointer(cid_ptr)
+      id = ConnectionID.random(size)
+      {id, @reset_secret.try(&.stateless_reset_token(id)) || StatelessResetToken.random}
     end
   end
 end

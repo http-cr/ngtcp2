@@ -1,264 +1,360 @@
-require "log"
+require "./connection/native_ref"
+require "./connection/native_handle"
+require "./connection/send_queue"
+require "./connection/trampolines"
 
 module Ngtcp2
-  # Crystal wrapper for an `ngtcp2_conn` QUIC connection handle.
+  # One side of a QUIC connection.
   #
-  # Manages the lifecycle, packet I/O, streams, path migration, flow control,
-  # and TLS integration for both client and server QUIC connections.
+  # The connection never touches a socket. Its owner
+  #
+  # * passes every received datagram to `#read_packet`,
+  # * then, and whenever there is something to send, writes packets with
+  #   `#write_stream` and `#write_packet` until `WriteResult#packet?` is false,
+  # * calls `#handle_expiry` when `#expiry` has passed, and then writes packets,
+  # * sends the packet from `#write_close` when done, or when one of these raised
+  #   and `CloseInfo.for` says so, and calls `#destroy`.
+  #
+  # Events are reported through `Callbacks`. All times are in nanoseconds, from
+  # `Ngtcp2.timestamp`; a time before one already seen counts as the latter.
   #
   # ```
-  # connection = Ngtcp2::Connection.client_new(
-  #   dcid: dcid,
-  #   scid: scid,
-  #   path: path.path,
-  #   version: 0x00000001_u32,
+  # callbacks = Ngtcp2::Callbacks.new
+  # callbacks.on_stream_data { |_, _, data| STDOUT.write(data) }
+  #
+  # params = Ngtcp2::TransportParams.new
+  # params.initial_max_data = 1_048_576
+  # params.initial_max_stream_data_bidi_local = 262_144
+  #
+  # socket = UDPSocket.new
+  # socket.connect("127.0.0.1", 4433)
+  #
+  # connection = Ngtcp2::Connection.client(
+  #   tls: Ngtcp2::ClientTLS.new(alpn: {"h3"}),
+  #   server_name: "example.com",
+  #   path: Ngtcp2::Path.new(socket.local_address, socket.remote_address),
   #   callbacks: callbacks,
-  #   settings: settings,
-  #   transport_params: params
-  # )
+  #   transport_params: params)
+  #
+  # buffer = Bytes.new(1452)
+  # while (result = connection.write_packet(buffer)).packet?
+  #   socket.send(buffer[0, result.size])
+  # end
   # ```
+  #
+  # A connection must be used by one fiber at a time: guard it with a lock if
+  # several share it. Different connections are independent, and can be used in
+  # parallel even if they share `TLS`, `Callbacks`, `Settings` and so on.
+  #
+  # A connection that is garbage collected is freed, but only `#destroy` does so
+  # at a known time. After it every method raises `DestroyedError`, except
+  # `#destroy`, `#destroyed?`, `#stateless_reset?` and `#local_close`.
   class Connection
+    getter? server : Bool
     # :nodoc:
-    Log = ::Log.for(self)
-
-    private enum Mode
-      Client
-      Server
-    end
-
-    @handle : Pointer(LibNgtcp2::Conn)
-    @user_data : Void*  # Keep boxed callbacks alive
-    @owns_handle : Bool # Track if this wrapper owns the handle (vs temporary wrapper)
-
-    # Private constructor for wrapping existing handles
-    private def initialize(@handle, @user_data = Pointer(Void).null, @owns_handle = false)
-      raise ArgumentError.new("null connection handle") if @handle.null?
-      Log.debug { "Wrapped existing connection handle (owns=#{@owns_handle})" }
-    end
-
-    # Private constructor for creating new connections
-    private def initialize(
-      mode : Mode,
-      dcid : ConnectionID,
-      scid : ConnectionID,
-      path : Pointer(LibNgtcp2::Path),
-      version : UInt32,
-      callbacks : Callbacks,
-      settings : Settings,
-      transport_params : TransportParams,
-    )
-      # Box callbacks for ngtcp2 user_data
-      @user_data = Memory.box(callbacks)
-      @handle = Pointer(LibNgtcp2::Conn).null
-      @owns_handle = true # New connections own their handle
-
-      mem = LibNgtcp2.ngtcp2_mem_default
-      result = case mode
-               when Mode::Client
-                 LibNgtcp2.ngtcp2_conn_client_new_versioned(
-                   pointerof(@handle), dcid.to_unsafe, scid.to_unsafe, path, version,
-                   LibNgtcp2::NGTCP2_CALLBACKS_VERSION, callbacks.to_unsafe,
-                   LibNgtcp2::NGTCP2_SETTINGS_VERSION, settings.to_unsafe,
-                   LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION, transport_params.to_unsafe,
-                   mem, @user_data
-                 )
-               when Mode::Server
-                 LibNgtcp2.ngtcp2_conn_server_new_versioned(
-                   pointerof(@handle), dcid.to_unsafe, scid.to_unsafe, path, version,
-                   LibNgtcp2::NGTCP2_CALLBACKS_VERSION, callbacks.to_unsafe,
-                   LibNgtcp2::NGTCP2_SETTINGS_VERSION, settings.to_unsafe,
-                   LibNgtcp2::NGTCP2_TRANSPORT_PARAMS_VERSION, transport_params.to_unsafe,
-                   mem, @user_data
-                 )
-               end
-
-      Ngtcp2.check_error(result, "Failed to create #{mode.to_s.downcase} connection") if result && result != 0
-      raise ArgumentError.new("Connection handle is null after successful creation") if @handle.null?
-      Log.info { "Created #{mode.to_s.downcase} connection (dcid=#{dcid}, scid=#{scid})" }
-    end
-
+    getter tls : TLS
     # :nodoc:
-    # Wraps a raw `ngtcp2_conn*` handle in a non-owning `Connection` instance.
-    #
-    # Used internally by callback dispatchers. Use `.client_new` or `.server_new`
-    # when creating a new QUIC connection.
-    #
-    # ```
-    # conn = Ngtcp2::Connection.from_handle(raw_conn_ptr)
-    # ```
-    def self.from_handle(handle : Pointer(Void)) : Connection
-      new(handle.as(Pointer(LibNgtcp2::Conn)), Pointer(Void).null)
-    end
+    getter callbacks : Callbacks
 
-    # Creates a new client QUIC `Connection`.
-    #
-    # Wraps `ngtcp2_conn_client_new_versioned` with the given connection IDs,
-    # network *path*, QUIC *version*, *callbacks*, *settings*, and *transport_params*.
-    #
-    # ```
-    # conn = Ngtcp2::Connection.client_new(
-    #   dcid: dcid,
-    #   scid: scid,
-    #   path: path.path,
-    #   version: 0x00000001_u32,
-    #   callbacks: callbacks,
-    #   settings: settings,
-    #   transport_params: params
-    # )
-    # ```
-    def self.client_new(
-      dcid : ConnectionID,
-      scid : ConnectionID,
-      path : Pointer(LibNgtcp2::Path),
-      version : UInt32,
-      callbacks : Callbacks,
-      settings : Settings,
-      transport_params : TransportParams,
-    ) : Connection
-      new(Mode::Client, dcid, scid, path, version, callbacks, settings, transport_params)
-    end
+    # The name the server's certificate was to be verified against, in the form
+    # used in certificates. Nil for servers.
+    getter server_name : String?
 
-    # Creates a new server QUIC `Connection`.
-    #
-    # Wraps `ngtcp2_conn_server_new_versioned` with the given connection IDs,
-    # network *path*, QUIC *version*, *callbacks*, *settings*, and *transport_params*.
-    #
-    # ```
-    # conn = Ngtcp2::Connection.server_new(
-    #   dcid: dcid,
-    #   scid: scid,
-    #   path: path.path,
-    #   version: 0x00000001_u32,
-    #   callbacks: callbacks,
-    #   settings: settings,
-    #   transport_params: params
-    # )
-    # ```
-    def self.server_new(
-      dcid : ConnectionID,
-      scid : ConnectionID,
-      path : Pointer(LibNgtcp2::Path),
-      version : UInt32,
-      callbacks : Callbacks,
-      settings : Settings,
-      transport_params : TransportParams,
-    ) : Connection
-      new(Mode::Server, dcid, scid, path, version, callbacks, settings, transport_params)
-    end
-
-    # Destroys the underlying `ngtcp2_conn` and releases its resources.
-    #
-    # Safe to call multiple times; no-op for non-owning wrappers created via `.from_handle`.
-    #
-    # ```
-    # connection.destroy
-    # ```
-    def destroy
-      return if @handle.null?
-      return unless @owns_handle # Only destroy if we own the handle
-      Log.debug { "Destroying connection" }
-      LibNgtcp2.ngtcp2_conn_del(@handle)
-      @handle = Pointer(LibNgtcp2::Conn).null
-    end
-
+    # Whether the peer ended the connection with a stateless reset.
+    getter? stateless_reset = false
     # :nodoc:
-    # Releases the underlying `ngtcp2_conn` on garbage collection if `destroy` was not called.
+    setter stateless_reset
+
+    @native : NativeHandle
+    @reset_secret : TokenSecret?
+    @send_queues = {} of Int64 => SendQueue
+    @last_timestamp : UInt64
+    # How many calls into C are on the stack.
+    @depth = 0
+    @destroy_requested = false
+    # What to raise when the current call into C returns.
+    @failure : Exception?
+    # The buffer of an incomplete packet, after `WriteStatus::More`.
+    @coalescing : Bytes?
+    @packet_info = LibNgtcp2::PktInfo.new
+    @packet_path = LibNgtcp2::PathStorage.new
+    @send_path : Path
+    @early_data_offered = false
+
+    # Creates the client side of a connection. The first call of `#write_packet`
+    # or `#write_stream` starts the handshake.
     #
-    # ```
-    # # Invoked automatically by the GC; prefer calling `destroy` explicitly.
-    # connection.destroy
-    # ```
-    def finalize
-      destroy
+    # *server_name* is the DNS name or IP address of the server. It is verified
+    # against the certificate, and required for this unless *tls* does not verify
+    # certificates or has its own verifier.
+    #
+    # *ticket* resumes an earlier session. With *early_data*, streams can be
+    # opened and written before the handshake, if the ticket allows it: see
+    # `#early_data_status`. *token* is from `Callbacks#on_new_token`.
+    #
+    # *scid* is the connection ID the server will send to. It can be empty if the
+    # path is used for one connection only.
+    #
+    # Raises `ArgumentError` if the arguments do not fit together.
+    def self.client(*, tls : ClientTLS, server_name : String?, path : Path, callbacks : Callbacks = Callbacks.new,
+                    settings : Settings = Settings.new, transport_params : TransportParams = TransportParams.new,
+                    version : UInt32 = QUIC_V1, scid : ConnectionID = ConnectionID.random, dcid : ConnectionID = ConnectionID.random,
+                    ticket : SessionTicket? = nil, early_data : Bool = false, token : Bytes = Bytes.empty,
+                    timestamp : UInt64 = Ngtcp2.timestamp) : self
+      check_versions(version, settings)
+      check_client(dcid, transport_params, token)
+
+      connection = new(tls, false, tls.normalize(server_name), path, callbacks, nil, timestamp)
+      connection.setup do |native|
+        tls.configure(native.ssl, connection.server_name)
+        tls.resume(native.ssl, ticket, connection.server_name, version) if ticket
+
+        params = transport_params.to_native
+        connection.create(dcid, scid, version, settings.to_native, params, token, TokenType::Unknown)
+        connection.offer_early_data(ticket) if ticket && early_data && ticket.early_data?
+      end
+      connection
     end
 
-    # Returns `true` if `destroy` has already been called on this connection.
+    # Creates the server side of a connection for the Initial packet with
+    # *header*, which `Packet.accept` returned. The packet itself has to be passed
+    # to `#read_packet` next.
     #
-    # ```
-    # connection.destroy
-    # connection.destroyed? # => true
-    # ```
+    # The client sends to *header*'s destination connection ID at first, and to
+    # *scid* and other connection IDs (`#source_connection_ids`) later.
+    #
+    # If the client's address was validated with a Retry packet,
+    # *retry_original_dcid* must be the connection ID that
+    # `TokenSecret#verify_retry_token` returned. If it was validated with
+    # `TokenSecret#verify_address_token`, set *address_validated*. Either way the
+    # server may then send more than three times what it received.
+    #
+    # *reset_secret* derives the stateless reset tokens of the connection IDs.
+    #
+    # Raises `ArgumentError` if the arguments do not fit together.
+    def self.server(*, tls : ServerTLS, header : PacketHeader, path : Path, callbacks : Callbacks = Callbacks.new,
+                    settings : Settings = Settings.new, transport_params : TransportParams = TransportParams.new,
+                    scid : ConnectionID = ConnectionID.random, retry_original_dcid : ConnectionID? = nil,
+                    address_validated : Bool = false, reset_secret : TokenSecret? = nil,
+                    timestamp : UInt64 = Ngtcp2.timestamp) : self
+      check_server(header, scid, transport_params)
+      token_type = retry_original_dcid ? TokenType::Retry : address_validated ? TokenType::NewToken : TokenType::Unknown
+      if !token_type.unknown? && header.token.empty?
+        raise ArgumentError.new("Only a token in the header can validate the client's address")
+      end
+
+      connection = new(tls, true, nil, path, callbacks, reset_secret, timestamp)
+      connection.setup do |native|
+        tls.configure(native.ssl, transport_params, header.version)
+
+        params = transport_params.to_native
+        params.original_dcid = (retry_original_dcid || header.dcid).to_native
+        params.original_dcid_present = 1
+        if retry_original_dcid
+          params.retry_scid = header.dcid.to_native
+          params.retry_scid_present = 1
+        end
+        connection.add_reset_token(pointerof(params), scid)
+        token = token_type.unknown? ? Bytes.empty : header.token
+        connection.create(header.scid, scid, header.version, settings.to_native, params, token, token_type)
+      end
+      connection
+    end
+
+    private def self.check_versions(version, settings) : Nil
+      return if Ngtcp2.reserved_version?(version)
+      unless Ngtcp2.supported_version?(version)
+        raise ArgumentError.new("Unsupported version: 0x#{version.to_s(16)}")
+      end
+      {settings.preferred_versions, settings.available_versions}.each do |versions|
+        unless versions.empty? || version.in?(versions)
+          raise ArgumentError.new("Preferred and available versions must include the version of the connection")
+        end
+      end
+    end
+
+    private def self.check_client(dcid, transport_params, token) : Nil
+      if dcid.size < LibNgtcp2::MIN_INITIAL_DCIDLEN
+        raise ArgumentError.new("The initial destination connection ID needs at least 8 bytes")
+      end
+      if transport_params.stateless_reset_token || transport_params.preferred_address
+        raise ArgumentError.new("Clients cannot send a stateless reset token or a preferred address")
+      end
+      raise ArgumentError.new("Token too long: #{token.size} bytes") if token.size > 512
+    end
+
+    private def self.check_server(header, scid, transport_params) : Nil
+      unless header.type.initial? && Ngtcp2.supported_version?(header.version)
+        raise ArgumentError.new("Not an Initial packet of a supported version")
+      end
+      if scid.empty? && transport_params.preferred_address
+        raise ArgumentError.new("A preferred address requires a source connection ID")
+      end
+    end
+
+    # Derives the reset token of the first connection ID, unless there is one.
+    protected def add_reset_token(params : LibNgtcp2::TransportParams*, scid : ConnectionID) : Nil
+      return if scid.empty? || params.value.stateless_reset_token_present != 0
+      return unless secret = @reset_secret
+      params.value.stateless_reset_token = secret.stateless_reset_token(scid).to_static_array
+      params.value.stateless_reset_token_present = 1
+    end
+
+    protected def initialize(@tls, @server, @server_name, path, @callbacks, @reset_secret, timestamp)
+      @send_path = path
+      @last_timestamp = timestamp
+      @native = NativeHandle.new(@tls)
+      @native.owner = self
+      LibNgtcp2.path_storage_zero(pointerof(@packet_path))
+    end
+
+    protected def setup(& : NativeHandle ->) : Nil
+      yield @native
+    rescue ex
+      @native.release
+      raise ex
+    end
+
+    # Creates the `ngtcp2_conn`, which is all that differs between the sides.
+    protected def create(dcid, scid, version, settings, params, token, token_type) : Nil
+      callbacks = Trampolines.for(@callbacks)
+      user_data = @native.ref.as(Void*)
+      settings.initial_ts = @last_timestamp
+      settings.rand_ctx.native_handle = user_data
+      settings.token = token.to_unsafe unless token.empty?
+      settings.tokenlen = token.size
+      settings.token_type = token_type
+      settings.qlog_write = ->Trampolines.qlog_write(Void*, UInt32, Void*, LibC::SizeT) if @callbacks.qlog
+      settings.log_write = ->Trampolines.log_write(Void*, UInt8*, LibC::SizeT) if @callbacks.log
+
+      conn = Pointer(LibNgtcp2::Conn).null
+      dcid_native, scid_native = dcid.to_native, scid.to_native
+      constructor = server? ? ->LibNgtcp2.conn_server_new : ->LibNgtcp2.conn_client_new
+      status = constructor.call(pointerof(conn), pointerof(dcid_native), pointerof(scid_native), @send_path.to_unsafe, version,
+        LibNgtcp2::CALLBACKS_VERSION, pointerof(callbacks), LibNgtcp2::SETTINGS_VERSION, pointerof(settings),
+        LibNgtcp2::TRANSPORT_PARAMS_VERSION, pointerof(params), Pointer(LibNgtcp2::Mem).null, user_data)
+      @native.conn = conn unless conn.null?
+      if failure = @failure
+        raise failure
+      end
+      raise LibraryError.for(status) unless status == 0
+    end
+
+    protected def offer_early_data(ticket : SessionTicket) : Nil
+      params = ticket.transport_params
+      unless LibNgtcp2.conn_decode_and_set_0rtt_transport_params(@native.conn, params, params.size) == 0
+        raise ArgumentError.new("Invalid transport parameters in session ticket")
+      end
+      unless LibOpenSSLExt.set_quic_tls_early_data_enabled(@native.ssl, 1) == 1
+        TLS.openssl_error("Enabling early data failed")
+      end
+      @early_data_offered = true
+    end
+
+    # Frees the connection without telling the peer; see `#write_close` for that.
+    # Can be called repeatedly, and from inside callbacks.
+    def destroy : Nil
+      return if destroyed?
+      if @depth > 0
+        @destroy_requested = true
+      else
+        release
+        raise_failure
+      end
+    end
+
     def destroyed? : Bool
-      @handle.null?
+      @destroy_requested || @native.released?
     end
 
-    # Connection State Queries
-
-    # Returns `true` if the QUIC/TLS handshake has completed.
-    #
-    # ```
-    # if connection.handshake_completed?
-    #   stream = connection.open_bidi_stream
-    # end
-    # ```
-    def handshake_completed? : Bool
-      LibNgtcp2.ngtcp2_conn_get_handshake_completed(@handle) != 0
+    private def release : Nil
+      # Ending a qlog trace calls back.
+      @destroy_requested = false
+      @depth += 1
+      @native.release
+      @depth -= 1
+      @send_queues.clear
+      @coalescing = nil
     end
 
-    # Returns `true` if the connection has entered the closing period (RFC 9000 Section 10.2.1).
-    #
-    # ```
-    # break if connection.in_closing_period?
-    # ```
-    def in_closing_period? : Bool
-      LibNgtcp2.ngtcp2_conn_in_closing_period(@handle) != 0
+    def inspect(io : IO) : Nil
+      io << "#<Ngtcp2::Connection " << (server? ? "server" : "client") << ' ' << @send_path
+      io << " destroyed" if destroyed?
+      io << '>'
     end
 
-    # Returns `true` if the connection has entered the draining period (RFC 9000 Section 10.2.2).
+    # :nodoc:
     #
-    # ```
-    # break if connection.in_draining_period?
-    # ```
-    def in_draining_period? : Bool
-      LibNgtcp2.ngtcp2_conn_in_draining_period(@handle) != 0
+    # Runs a callback of the connection that *user_data* belongs to, and returns
+    # what a callback has to. Nothing may be raised through C.
+    def self.dispatch(user_data : Void*, & : Connection ->) : Int32
+      owner = user_data.as(NativeRef*).value.owner
+      return 0 if owner.null?
+      connection = owner.as(Connection)
+      connection.run_callback { yield connection }
     end
 
-    # Returns `true` if this connection was created as a QUIC server.
-    #
-    # ```
-    # connection.server? # => false (for client connections)
-    # ```
-    def server? : Bool
-      LibNgtcp2.ngtcp2_conn_is_server(@handle) != 0
+    # :nodoc:
+    def run_callback(&) : Int32
+      return ErrorCode::CallbackFailure.value if @failure || @destroy_requested
+      begin
+        yield
+      rescue ex
+        @failure ||= ex.is_a?(CryptoError) ? ex : CallbackError.new(ex)
+      end
+      @failure || @destroy_requested ? ErrorCode::CallbackFailure.value : 0
     end
 
-    # Check if the connection went through a retry
-    #
-    # ```
-    # if connection.after_retry?
-    #   puts "Connection was validated with retry packet"
-    # end
-    # ```
-    def after_retry? : Bool
-      LibNgtcp2.ngtcp2_conn_after_retry(@handle) != 0
+    private def conn : LibNgtcp2::Conn*
+      raise DestroyedError.new if destroyed?
+      @native.conn
     end
 
-    # Get the connection close error information
+    # Calls into C. Returns nil if a callback destroyed the connection. Raises
+    # what a callback raised.
     #
-    # Returns the error that caused (or will cause) connection closure.
-    #
-    # ```
-    # if ccerr = connection.connection_close_error
-    #   puts "Connection closing: #{ccerr.error_code}"
-    # end
-    # ```
-    def connection_close_error : LibNgtcp2::CcErr
-      ptr = LibNgtcp2.ngtcp2_conn_get_ccerr(@handle)
-      ptr.null? ? LibNgtcp2::CcErr.new : ptr.value
+    # If *exclusive*, C does not allow the call while another is in progress. If
+    # *coalescing*, it does while a packet is incomplete.
+    private def call(*, exclusive : Bool = false, coalescing : Bool = false, & : LibNgtcp2::Conn* -> T) : T? forall T
+      conn = self.conn
+      raise InvalidStateError.new("Not allowed inside of a callback") if exclusive && @depth > 0
+      raise InvalidStateError.new("The current packet is incomplete") if @coalescing && !coalescing
+      @depth += 1
+      begin
+        result = yield conn
+      ensure
+        @depth -= 1
+        release if @depth == 0 && @destroy_requested
+      end
+      raise_failure
+      result unless destroyed?
     end
 
-    # Returns the raw `Pointer(LibNgtcp2::Conn)` handle for FFI integration.
-    #
-    # ```
-    # raw_conn = connection.to_unsafe
-    # ```
-    def to_unsafe : Pointer(LibNgtcp2::Conn)
-      @handle
+    private def raise_failure : Nil
+      return unless failure = @failure
+      @failure = nil if @depth == 0
+      raise failure
+    end
+
+    private def check(status : Int) : Nil
+      fail(status) if status < 0
+    end
+
+    private def fail(status : Int) : NoReturn
+      case status
+      when ErrorCode::Crypto.value, ErrorCode::CallbackFailure.value
+        # A failed callback without an exception is one of libngtcp2_crypto.
+        raise crypto_error
+      else
+        raise LibraryError.for(status)
+      end
+    end
+
+    # The clock must not run backwards, or ngtcp2 aborts the process.
+    private def advance(timestamp : UInt64) : UInt64
+      @last_timestamp = Math.max(timestamp, @last_timestamp)
     end
   end
 end
 
-require "./connection/packets"
-require "./connection/streams"
-require "./connection/paths"
-require "./connection/info"
+require "./connection/*"

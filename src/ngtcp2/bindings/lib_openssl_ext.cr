@@ -1,0 +1,92 @@
+require "./link"
+
+module Ngtcp2
+  {% begin %}
+    @[::Link(ldflags: {{ Link::OPENSSL }})]
+  {% end %}
+  # :nodoc:
+  #
+  # OpenSSL functions that Crystal's own bindings lack. `SSL_set_quic_tls_*`
+  # exists since OpenSSL 3.5; referencing it from Crystal makes linking against
+  # an older libssl fail instead of misbehaving.
+  lib LibOpenSSLExt
+    CTRL_SET_TLSEXT_HOSTNAME   =     55
+    CTRL_SET_SESS_CACHE_MODE   =     44
+    CTRL_SET_MIN_PROTO_VERSION =    123
+    TLS1_3_VERSION             = 0x0304
+
+    SESS_CACHE_CLIENT      = 0x0001
+    SESS_CACHE_NO_INTERNAL = 0x0300
+
+    TLSEXT_ERR_OK          = 0
+    TLSEXT_ERR_ALERT_FATAL = 2
+
+    SENT_SHUTDOWN     = 1
+    RECEIVED_SHUTDOWN = 2
+
+    CLIENT_HELLO_SUCCESS       =   1
+    CLIENT_HELLO_ERROR         =   0
+    TLSEXT_TYPE_ALPN           =  16
+    AD_BAD_CERTIFICATE         =  42
+    AD_NO_APPLICATION_PROTOCOL = 120
+
+    EARLY_DATA_ACCEPTED = 2
+
+    V_ERR_CERT_REJECTED             =  28
+    CHECK_FLAG_NO_PARTIAL_WILDCARDS = 0x4
+
+    type Session = Void
+    type PKey = Void
+    type ASN1Time = Void
+
+    alias ClientHello = LibSSL::SSL, LibC::Int*, Void* -> LibC::Int
+    alias NewSession = LibSSL::SSL, Session* -> LibC::Int
+
+    fun version_num = OpenSSL_version_num : LibC::ULong
+
+    fun ctx_sess_set_new_cb = SSL_CTX_sess_set_new_cb(ctx : LibSSL::SSLContext, cb : NewSession)
+    fun ctx_set_max_early_data = SSL_CTX_set_max_early_data(ctx : LibSSL::SSLContext, max_early_data : UInt32) : LibC::Int
+
+    fun set_quic_tls_early_data_enabled = SSL_set_quic_tls_early_data_enabled(ssl : LibSSL::SSL, enabled : LibC::Int) : LibC::Int
+    fun set_ex_data = SSL_set_ex_data(ssl : LibSSL::SSL, idx : LibC::Int, data : Void*) : LibC::Int
+    fun get_ex_data = SSL_get_ex_data(ssl : LibSSL::SSL, idx : LibC::Int) : Void*
+    fun set_connect_state = SSL_set_connect_state(ssl : LibSSL::SSL)
+    fun set_accept_state = SSL_set_accept_state(ssl : LibSSL::SSL)
+    fun set_hostflags = SSL_set_hostflags(ssl : LibSSL::SSL, flags : LibC::UInt)
+    fun get_verify_result = SSL_get_verify_result(ssl : LibSSL::SSL) : LibC::Long
+    fun get_early_data_status = SSL_get_early_data_status(ssl : LibSSL::SSL) : LibC::Int
+    fun session_reused = SSL_session_reused(ssl : LibSSL::SSL) : LibC::Int
+    fun set_session = SSL_set_session(ssl : LibSSL::SSL, session : Session*) : LibC::Int
+    fun set_session_id_context = SSL_set_session_id_context(ssl : LibSSL::SSL, sid_ctx : UInt8*, sid_ctx_len : LibC::UInt) : LibC::Int
+    fun set_shutdown = SSL_set_shutdown(ssl : LibSSL::SSL, mode : LibC::Int)
+    fun session_free = SSL_SESSION_free(session : Session*)
+    fun session_get_max_early_data = SSL_SESSION_get_max_early_data(session : Session*) : UInt32
+    fun i2d_session = i2d_SSL_SESSION(session : Session*, pp : UInt8**) : LibC::Int
+    fun d2i_session = d2i_SSL_SESSION(session : Session**, pp : UInt8**, length : LibC::Long) : Session*
+
+    fun get_ex_data_x509_store_ctx_idx = SSL_get_ex_data_X509_STORE_CTX_idx : LibC::Int
+    fun x509_store_ctx_get_ex_data = X509_STORE_CTX_get_ex_data(ctx : LibCrypto::X509_STORE_CTX, idx : LibC::Int) : Void*
+    fun x509_store_ctx_get0_cert = X509_STORE_CTX_get0_cert(ctx : LibCrypto::X509_STORE_CTX) : LibCrypto::X509
+    fun x509_store_ctx_set_error = X509_STORE_CTX_set_error(ctx : LibCrypto::X509_STORE_CTX, error : LibC::Int)
+    fun x509_verify_cert_error_string = X509_verify_cert_error_string(n : LibC::Long) : LibC::Char*
+    fun i2d_x509 = i2d_X509(x : LibCrypto::X509, out : UInt8**) : LibC::Int
+    fun d2i_x509 = d2i_X509(x : LibCrypto::X509*, in : UInt8**, len : LibC::Long) : LibCrypto::X509
+    fun x509_get0_not_before = X509_get0_notBefore(x : LibCrypto::X509) : ASN1Time*
+    fun x509_get0_not_after = X509_get0_notAfter(x : LibCrypto::X509) : ASN1Time*
+    fun asn1_time_to_tm = ASN1_TIME_to_tm(s : ASN1Time*, tm : LibC::Tm*) : LibC::Int
+    fun x509_get0_pubkey = X509_get0_pubkey(x : LibCrypto::X509) : PKey*
+    fun pkey_get0_type_name = EVP_PKEY_get0_type_name(key : PKey*) : LibC::Char*
+    fun pkey_get_group_name = EVP_PKEY_get_group_name(pkey : PKey*, name : LibC::Char*, name_sz : LibC::SizeT, gname_len : LibC::SizeT*) : LibC::Int
+
+    fun alert_desc_string_long = SSL_alert_desc_string_long(value : LibC::Int) : LibC::Char*
+    fun client_hello_get0_ext = SSL_client_hello_get0_ext(s : LibSSL::SSL, type : LibC::UInt, out : UInt8**, outlen : LibC::SizeT*) : LibC::Int
+    fun ctx_set_client_hello_cb = SSL_CTX_set_client_hello_cb(c : LibSSL::SSLContext, cb : ClientHello, arg : Void*)
+    fun session_get0_peer = SSL_SESSION_get0_peer(s : Session*) : LibCrypto::X509
+    fun get0_peer_certificate = SSL_get0_peer_certificate(s : LibSSL::SSL) : LibCrypto::X509
+
+    fun err_reason_error_string = ERR_reason_error_string(e : LibC::ULong) : LibC::Char*
+    fun err_peek_last_error = ERR_peek_last_error : LibC::ULong
+    fun err_clear_error = ERR_clear_error
+    fun err_peek_error = ERR_peek_error : LibC::ULong
+  end
+end

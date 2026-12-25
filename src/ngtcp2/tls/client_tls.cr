@@ -1,0 +1,131 @@
+require "uri/punycode"
+require "./tls"
+
+module Ngtcp2
+  # The TLS configuration of client connections.
+  #
+  # ```
+  # tls = Ngtcp2::ClientTLS.new(alpn: {"h3"})
+  # ```
+  #
+  # By default the server's certificate has to chain up to one of the system's
+  # certificate authorities and match the name given to `Connection.client`.
+  # Pass your own *context* to change the authorities, or to turn verification
+  # off with `OpenSSL::SSL::VerifyMode::NONE`.
+  #
+  # With a *verifier*, nothing is verified but what it verifies. It is called
+  # with the server's certificate and returns whether to accept it. OpenSSL then
+  # still checks that the server has the private key. This pins a certificate:
+  #
+  # ```
+  # trusted = [Bytes.new(32)]
+  # context = OpenSSL::SSL::Context::Client.new
+  # tls = Ngtcp2::ClientTLS.new(context, alpn: {"h3"}, verifier: ->(certificate : Ngtcp2::Certificate) {
+  #   trusted.includes?(certificate.fingerprint)
+  # })
+  # ```
+  class ClientTLS < TLS
+    # :nodoc:
+    getter verifier : (Certificate -> Bool)?
+
+    def initialize(context : OpenSSL::SSL::Context::Client = OpenSSL::SSL::Context::Client.new,
+                   *, alpn : Enumerable(String), @verifier : (Certificate -> Bool)? = nil)
+      super(context, alpn)
+
+      wire = IO::Memory.new
+      @alpn.each do |protocol|
+        wire.write_byte(protocol.bytesize.to_u8)
+        wire << protocol
+      end
+      # Unlike most of OpenSSL, returns 0 on success.
+      unless LibSSL.ssl_ctx_set_alpn_protos(context, wire.to_slice, wire.size) == 0
+        TLS.openssl_error("Setting application protocols failed")
+      end
+
+      if @verifier
+        context.verify_mode = OpenSSL::SSL::VerifyMode::PEER
+        LibSSL.ssl_ctx_set_cert_verify_callback(context, ->TLSCallbacks.verify_certificate(LibCrypto::X509_STORE_CTX, Void*), nil)
+      end
+
+      LibSSL.ssl_ctx_ctrl(context, LibOpenSSLExt::CTRL_SET_SESS_CACHE_MODE,
+        LibOpenSSLExt::SESS_CACHE_CLIENT | LibOpenSSLExt::SESS_CACHE_NO_INTERNAL, nil)
+      LibOpenSSLExt.ctx_sess_set_new_cb(context, ->TLSCallbacks.new_session(LibSSL::SSL, LibOpenSSLExt::Session*))
+    end
+
+    # Whether OpenSSL verifies the chain and the name of the certificate.
+    def verify_peer? : Bool
+      @verifier.nil? && @context.verify_mode.peer?
+    end
+
+    # :nodoc:
+    #
+    # Sets the name to ask for (SNI) and to verify.
+    def configure(ssl : LibSSL::SSL, server_name : String?) : Nil
+      LibOpenSSLExt.set_connect_state(ssl)
+      unless LibNgtcp2Crypto.ossl_configure_client_session(ssl) == 0
+        TLS.openssl_error("Preparing the SSL object for QUIC failed")
+      end
+      return unless server_name
+
+      param = LibSSL.ssl_get0_param(ssl)
+      if Socket::IPAddress.valid?(server_name)
+        # RFC 6066 does not allow addresses in SNI.
+        unless LibCrypto.x509_verify_param_set1_ip_asc(param, server_name) == 1
+          TLS.openssl_error("Invalid server address #{server_name.inspect}")
+        end
+      else
+        LibOpenSSLExt.set_hostflags(ssl, LibOpenSSLExt::CHECK_FLAG_NO_PARTIAL_WILDCARDS)
+        unless LibCrypto.x509_verify_param_set1_host(param, server_name, server_name.bytesize) == 1 &&
+               LibSSL.ssl_ctrl(ssl, LibSSL::SSLCtrl::SET_TLSEXT_HOSTNAME, LibSSL::TLSExt::NAMETYPE_host_name,
+                 server_name.to_unsafe.as(Void*)) == 1
+          TLS.openssl_error("Invalid server name #{server_name.inspect}")
+        end
+      end
+    end
+
+    # :nodoc:
+    #
+    # Returns *name* in the form certificates and SNI use.
+    def normalize(name : String?) : String?
+      if name.nil?
+        return unless verify_peer?
+        raise ArgumentError.new("Verifying the server's certificate requires a server name")
+      end
+      return name if Socket::IPAddress.valid?(name)
+
+      ascii = URI::Punycode.to_ascii(name.rchop('.')).downcase
+      if ascii.empty? || ascii.bytesize > 253 || ascii.each_char.any? { |char| !char.ascii_alphanumeric? && !char.in?('-', '.', '_') }
+        raise ArgumentError.new("Invalid server name: #{name.inspect}")
+      end
+      ascii
+    end
+
+    # :nodoc:
+    def resume(ssl : LibSSL::SSL, ticket : SessionTicket, server_name : String?, version : UInt32) : Nil
+      unless ticket.server_name == server_name
+        raise ArgumentError.new("Session ticket is for server name #{ticket.server_name.inspect}, not #{server_name.inspect}")
+      end
+      raise ArgumentError.new("Session ticket is for QUIC version 0x#{ticket.version.to_s(16)}") unless ticket.version == version
+      raise ArgumentError.new("Session ticket is for application protocol #{ticket.alpn.inspect}") unless ticket.alpn.in?(@alpn)
+      if verify_peer? && !ticket.verified?
+        raise ArgumentError.new("Session ticket is from a connection whose certificate was not verified")
+      end
+
+      pointer = ticket.session.to_unsafe
+      session = LibOpenSSLExt.d2i_session(nil, pointerof(pointer), ticket.session.size)
+      begin
+        TLS.openssl_error("Invalid session ticket") if session.null?
+        # The certificate is not sent again when resuming.
+        if verifier = @verifier
+          certificate = LibOpenSSLExt.session_get0_peer(session)
+          if certificate.null? || !verifier.call(Certificate.from(certificate))
+            raise CertificateError.new(LibOpenSSLExt::AD_BAD_CERTIFICATE.to_u8, "certificate of session ticket rejected by verifier")
+          end
+        end
+        TLS.openssl_error("Unusable session ticket") unless LibOpenSSLExt.set_session(ssl, session) == 1
+      ensure
+        LibOpenSSLExt.session_free(session) unless session.null?
+      end
+    end
+  end
+end

@@ -1,202 +1,64 @@
 require "../spec_helper"
 
 describe Ngtcp2::TransportParams do
-  describe ".new" do
-    it "creates TransportParams with ngtcp2 defaults" do
-      params = Ngtcp2::TransportParams.new
-      params.should_not be_nil
-    end
-
-    it "has reasonable default values" do
-      params = Ngtcp2::TransportParams.new
-      params.max_data.should be >= 0
-      params.max_streams_bidi.should be >= 0
-    end
+  it "has the defaults of RFC 9000" do
+    params = Ngtcp2::TransportParams.new
+    params.initial_max_data.should eq 0
+    params.max_idle_timeout.should be_nil
+    params.max_udp_payload_size.should eq 65_527
+    params.active_connection_id_limit.should eq 2
+    params.ack_delay_exponent.should eq 3
+    params.max_ack_delay.should eq 25.milliseconds
+    params.max_datagram_frame_size.should eq 0
+    params.disable_active_migration?.should be_false
+    params.stateless_reset_token.should be_nil
+    params.original_destination_connection_id.should be_nil
   end
 
-  describe "#max_idle_timeout" do
-    it "sets and gets max idle timeout" do
-      params = Ngtcp2::TransportParams.new
-      timeout = 30.seconds
-      params.max_idle_timeout(timeout)
-      params.max_idle_timeout.should eq(timeout)
-    end
-
-    it "supports builder pattern" do
-      params = Ngtcp2::TransportParams.new.max_idle_timeout(60.seconds)
-      params.max_idle_timeout.should eq(60.seconds)
-    end
+  it "passes on everything" do
+    params = Ngtcp2::TransportParams.new
+    params.initial_max_data = 1
+    params.initial_max_stream_data_bidi_local = 2
+    params.initial_max_stream_data_bidi_remote = 3
+    params.initial_max_stream_data_uni = 4
+    params.initial_max_streams_bidi = 5
+    params.initial_max_streams_uni = 6
+    params.max_udp_payload_size = 1300
+    params.active_connection_id_limit = 7
+    params.ack_delay_exponent = 8
+    params.max_ack_delay = 9.milliseconds
+    params.max_datagram_frame_size = 10
+    params.disable_active_migration = true
+    params.grease_quic_bit = true
+    params.max_idle_timeout = 11.seconds
+    native = params.to_native
+    {native.initial_max_data, native.initial_max_stream_data_bidi_local, native.initial_max_stream_data_bidi_remote,
+     native.initial_max_stream_data_uni, native.initial_max_streams_bidi, native.initial_max_streams_uni, native.max_udp_payload_size,
+     native.active_connection_id_limit, native.ack_delay_exponent, native.max_ack_delay, native.max_datagram_frame_size,
+     native.disable_active_migration, native.grease_quic_bit, native.max_idle_timeout}.should eq(
+      {1, 2, 3, 4, 5, 6, 1300, 7, 8, 9_000_000, 10, 1, 1, 11_000_000_000})
+    {params.initial_max_stream_data_bidi_local, params.initial_max_stream_data_bidi_remote, params.initial_max_stream_data_uni,
+     params.initial_max_streams_bidi, params.initial_max_streams_uni, params.max_ack_delay}.should eq({2, 3, 4, 5, 6, 9.milliseconds})
   end
 
-  describe "#max_streams" do
-    it "sets and gets max bidirectional streams" do
-      params = Ngtcp2::TransportParams.new
-      params.max_streams_bidi(100_u64)
-      params.max_streams_bidi.should eq(100_u64)
-    end
-
-    it "sets and gets max unidirectional streams" do
-      params = Ngtcp2::TransportParams.new
-      params.max_streams_uni(50_u64)
-      params.max_streams_uni.should eq(50_u64)
-    end
-
-    it "supports builder pattern" do
-      params = Ngtcp2::TransportParams.new
-        .max_streams_bidi(200_u64)
-        .max_streams_uni(100_u64)
-
-      params.max_streams_bidi.should eq(200_u64)
-      params.max_streams_uni.should eq(100_u64)
-    end
+  # Peers can send any value. This used to overflow.
+  it "represents the longest idle timeout" do
+    native = Ngtcp2::TransportParams.new.to_native
+    native.max_idle_timeout = UInt64::MAX
+    Ngtcp2::TransportParams.new(native).max_idle_timeout.should_not(be_nil).total_seconds.should be_close(1.8446744073e10, 1)
   end
 
-  describe "#max_stream_data" do
-    it "sets and gets max stream data for bidi local" do
-      params = Ngtcp2::TransportParams.new
-      params.max_stream_data_bidi_local(1_048_576_u64)
-      params.max_stream_data_bidi_local.should eq(1_048_576_u64)
-    end
-
-    it "sets and gets max stream data for bidi remote" do
-      params = Ngtcp2::TransportParams.new
-      params.max_stream_data_bidi_remote(2_097_152_u64)
-      params.max_stream_data_bidi_remote.should eq(2_097_152_u64)
-    end
-
-    it "sets and gets max stream data for uni" do
-      params = Ngtcp2::TransportParams.new
-      params.max_stream_data_uni(524_288_u64)
-      params.max_stream_data_uni.should eq(524_288_u64)
-    end
-
-    it "supports builder pattern" do
-      params = Ngtcp2::TransportParams.new
-        .max_stream_data_bidi_local(1_000_000_u64)
-        .max_stream_data_bidi_remote(2_000_000_u64)
-        .max_stream_data_uni(500_000_u64)
-
-      params.max_stream_data_bidi_local.should eq(1_000_000_u64)
-      params.max_stream_data_bidi_remote.should eq(2_000_000_u64)
-      params.max_stream_data_uni.should eq(500_000_u64)
-    end
-  end
-
-  describe "#max_data" do
-    it "sets and gets max connection data" do
-      params = Ngtcp2::TransportParams.new
-      params.max_data(10_485_760_u64)
-      params.max_data.should eq(10_485_760_u64)
-    end
-
-    it "supports builder pattern" do
-      params = Ngtcp2::TransportParams.new.max_data(5_000_000_u64)
-      params.max_data.should eq(5_000_000_u64)
-    end
-  end
-
-  describe "#max_datagram_frame_size" do
-    it "sets and gets max datagram frame size" do
-      params = Ngtcp2::TransportParams.new
-      params.max_datagram_frame_size(1200_u64)
-      params.max_datagram_frame_size.should eq(1200_u64)
-    end
-
-    it "supports builder pattern" do
-      params = Ngtcp2::TransportParams.new.max_datagram_frame_size(1400_u64)
-      params.max_datagram_frame_size.should eq(1400_u64)
-    end
-  end
-
-  describe "#original_dcid" do
-    it "sets original DCID" do
-      params = Ngtcp2::TransportParams.new
-      cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02, 0x03, 0x04])
-      params.original_dcid(cid)
-      params.original_dcid_present?.should be_true
-    end
-
-    it "clears original DCID" do
-      params = Ngtcp2::TransportParams.new
-      cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02, 0x03, 0x04])
-      params.original_dcid(cid)
-      params.original_dcid_present?.should be_true
-
-      params.clear_original_dcid
-      params.original_dcid_present?.should be_false
-    end
-
-    it "supports builder pattern" do
-      cid = Ngtcp2::ConnectionID.new(Bytes[0xAA, 0xBB, 0xCC, 0xDD])
-      params = Ngtcp2::TransportParams.new.original_dcid(cid)
-      params.original_dcid_present?.should be_true
-    end
-
-    it "defaults to not present" do
-      params = Ngtcp2::TransportParams.new
-      params.original_dcid_present?.should be_false
-    end
-  end
-
-  describe "#grease_quic_bit" do
-    it "sets grease QUIC bit" do
-      params = Ngtcp2::TransportParams.new
-      params.grease_quic_bit(true)
-      params.grease_quic_bit?.should be_true
-
-      params.grease_quic_bit(false)
-      params.grease_quic_bit?.should be_false
-    end
-
-    it "supports builder pattern" do
-      params = Ngtcp2::TransportParams.new.grease_quic_bit(true)
-      params.grease_quic_bit?.should be_true
-    end
-  end
-
-  describe "builder pattern chaining" do
-    it "supports chaining multiple setters" do
-      cid = Ngtcp2::ConnectionID.new(Bytes[0x01, 0x02])
-      params = Ngtcp2::TransportParams.new
-        .max_idle_timeout(30.seconds)
-        .max_streams_bidi(100_u64)
-        .max_streams_uni(50_u64)
-        .max_stream_data_bidi_local(1_048_576_u64)
-        .max_stream_data_bidi_remote(1_048_576_u64)
-        .max_stream_data_uni(524_288_u64)
-        .max_data(10_485_760_u64)
-        .max_datagram_frame_size(1200_u64)
-        .original_dcid(cid)
-        .grease_quic_bit(false)
-
-      params.max_idle_timeout.should eq(30.seconds)
-      params.max_streams_bidi.should eq(100_u64)
-      params.max_streams_uni.should eq(50_u64)
-      params.max_stream_data_bidi_local.should eq(1_048_576_u64)
-      params.max_stream_data_bidi_remote.should eq(1_048_576_u64)
-      params.max_stream_data_uni.should eq(524_288_u64)
-      params.max_data.should eq(10_485_760_u64)
-      params.max_datagram_frame_size.should eq(1200_u64)
-      params.original_dcid_present?.should be_true
-      params.grease_quic_bit?.should be_false
-    end
-  end
-
-  describe "#to_unsafe" do
-    it "returns a valid pointer for FFI calls" do
-      params = Ngtcp2::TransportParams.new
-      ptr = params.to_unsafe
-
-      ptr.should_not be_nil
-      ptr.null?.should be_false
-    end
-
-    it "pointer reflects changes made through builder methods" do
-      params = Ngtcp2::TransportParams.new
-        .max_data(5_000_000_u64)
-
-      ptr = params.to_unsafe
-      ptr.value.initial_max_data.should eq(5_000_000_u64)
-    end
+  it "rejects impossible values" do
+    params = Ngtcp2::TransportParams.new
+    expect_raises(ArgumentError) { params.initial_max_data = 1_u64 << 62 }
+    expect_raises(ArgumentError) { params.initial_max_stream_data_uni = -1 }
+    expect_raises(ArgumentError) { params.initial_max_streams_bidi = (1_u64 << 60) + 1 }
+    expect_raises(ArgumentError) { params.max_udp_payload_size = 1199 }
+    expect_raises(ArgumentError) { params.active_connection_id_limit = 1 }
+    expect_raises(ArgumentError) { params.active_connection_id_limit = 9 }
+    expect_raises(ArgumentError) { params.ack_delay_exponent = 21 }
+    expect_raises(ArgumentError) { params.max_ack_delay = 16_384.milliseconds }
+    expect_raises(ArgumentError) { params.max_idle_timeout = -1.seconds }
+    expect_raises(ArgumentError) { params.max_idle_timeout = Time::Span::MAX }
   end
 end

@@ -1,406 +1,136 @@
 module Ngtcp2
-  # Packet utilities for encoding and decoding QUIC packets.
+  # Reads and writes the packets that are handled outside of a `Connection`.
   #
-  # This module provides methods for generating special QUIC packets
-  # used for server-side connection management without maintaining state,
-  # as well as methods for decoding packet headers.
+  # A server looks at every datagram with `decode_version_cid`, passes it to the
+  # connection that owns the destination connection ID if there is one, and
+  # otherwise goes on with `accept`:
   #
   # ```
-  # if vcid = Ngtcp2::Packet.decode_version_cid(raw_udp_packet)
-  #   puts "Version: 0x#{vcid.version.to_s(16)}, DCID: #{vcid.dcid.hexstring}"
+  # connections = {} of Ngtcp2::ConnectionID => Ngtcp2::Connection
+  # datagram = Bytes.new(1200)
+  # reply = Bytes.new(1200)
+  #
+  # if ids = Ngtcp2::Packet.decode_version_cid(datagram, 16)
+  #   if ids.negotiation_required?
+  #     Ngtcp2::Packet.write_version_negotiation(reply, ids)
+  #   elsif connection = connections[Ngtcp2::ConnectionID.new(ids.dcid)]?
+  #     # connection.read_packet(...)
+  #   elsif header = Ngtcp2::Packet.accept(datagram)
+  #     # Ngtcp2::Connection.server(header: header, ...)
+  #   end
   # end
   # ```
+  #
+  # The writing methods return the size of the packet written to the start of
+  # *dest*, and raise `LibraryError` with `ErrorCode::NoBuffer` if it does not
+  # fit.
   module Packet
-    # Decoded version and connection ID information from a packet.
+    # A reserved version (RFC 9000 section 15), sent along by default in Version
+    # Negotiation packets so that clients keep ignoring unknown versions.
+    GREASE_VERSION = 0x1a2a3a4a_u32
+
+    # The size of the stateless resets written if the trigger is large enough:
+    # that of a small packet with a 20 byte connection ID.
+    STATELESS_RESET_SIZE = 42
+
+    # Decodes the fields needed to route a packet. Short header packets do not
+    # say how long their connection ID is, so *short_dcid_size* has to be the
+    # size of the connection IDs issued.
     #
-    # Returned by `Packet.decode_version_cid`, containing the QUIC version
-    # and destination/source connection IDs extracted from a raw packet.
-    #
-    # ```
-    # if vcid = Ngtcp2::Packet.decode_version_cid(raw_packet)
-    #   puts "version=0x#{vcid.version.to_s(16)} dcid=#{vcid.dcid.hexstring}"
-    # end
-    # ```
-    class VersionCID
-      # QUIC version field from the packet header (`0` for short header packets).
-      #
-      # ```
-      # vcid.version # => 0x00000001_u32
-      # ```
-      getter version : UInt32
-
-      # Destination Connection ID bytes extracted from the packet.
-      #
-      # ```
-      # vcid.dcid.hexstring
-      # ```
-      getter dcid : Bytes
-
-      # Source Connection ID bytes extracted from the packet (empty for short headers).
-      #
-      # ```
-      # vcid.scid.hexstring
-      # ```
-      getter scid : Bytes
-
-      # Creates a `VersionCID` with the decoded *version*, *dcid*, and *scid*.
-      #
-      # ```
-      # vcid = Ngtcp2::Packet::VersionCID.new(0x00000001_u32, Bytes[1, 2], Bytes[3, 4])
-      # ```
-      def initialize(@version : UInt32, @dcid : Bytes, @scid : Bytes)
-      end
+    # Returns nil if the packet should be dropped: it is malformed, or has an
+    # unsupported version but is shorter than 1200 bytes. The connection IDs
+    # can refer to any connection, so look them up even if
+    # `VersionCID#negotiation_required?`.
+    def self.decode_version_cid(packet : Bytes, short_dcid_size : Int) : VersionCID?
+      check_cid_size(short_dcid_size)
+      status = LibNgtcp2.pkt_decode_version_cid(out native, packet, packet.size, short_dcid_size)
+      return unless status == 0 || status == ErrorCode::VersionNegotiation.value
+      scid = native.scidlen == 0 ? Bytes.empty : Bytes.new(native.scid, native.scidlen)
+      VersionCID.new(native.version, packet[0].bit(7) == 1, Bytes.new(native.dcid, native.dcidlen), scid)
     end
 
-    # Decoded packet header information.
+    # Returns the header if a server may create a connection for *packet*: it is
+    # an Initial packet of a supported version in a datagram of at least 1200
+    # bytes, or a 0-RTT packet that arrived early. Returns nil otherwise.
     #
-    # Returned by `Packet.decode_header_long` and `Packet.decode_header_short`,
-    # exposing the parsed QUIC packet header fields.
-    #
-    # ```
-    # if result = Ngtcp2::Packet.decode_header_long(raw_packet)
-    #   header, consumed = result
-    #   puts "type=#{header.type} version=0x#{header.version.to_s(16)} (#{consumed} bytes)"
-    # end
-    # ```
-    class Header
-      # Destination Connection ID from the packet header.
-      #
-      # ```
-      # header.dcid.to_hex
-      # ```
-      getter dcid : ConnectionID
-
-      # Source Connection ID from a long header packet, or `nil` for short headers.
-      #
-      # ```
-      # header.scid.try(&.to_hex)
-      # ```
-      getter scid : ConnectionID?
-
-      # Decoded packet number.
-      #
-      # ```
-      # header.packet_number
-      # ```
-      getter packet_number : Int64
-
-      # Address validation token present in Initial packets, or `nil` if absent.
-      #
-      # ```
-      # header.token
-      # ```
-      getter token : Bytes?
-
-      # QUIC version number (`0` for short header packets).
-      #
-      # ```
-      # header.version
-      # ```
-      getter version : UInt32
-
-      # QUIC packet type byte.
-      #
-      # ```
-      # header.type
-      # ```
-      getter type : UInt8
-
-      # Packet header flags bitfield.
-      #
-      # ```
-      # header.flags
-      # ```
-      getter flags : UInt8
-
-      # Creates a `Header` with decoded QUIC packet header fields.
-      #
-      # ```
-      # header = Ngtcp2::Packet::Header.new(
-      #   dcid: dcid,
-      #   scid: scid,
-      #   packet_number: 0_i64,
-      #   token: nil,
-      #   version: 0x00000001_u32,
-      #   type: 0_u8,
-      #   flags: 0_u8
-      # )
-      # ```
-      def initialize(
-        @dcid : ConnectionID,
-        @scid : ConnectionID?,
-        @packet_number : Int64,
-        @token : Bytes?,
-        @version : UInt32,
-        @type : UInt8,
-        @flags : UInt8,
-      )
-      end
+    # Only Initial packets can start a connection, so a 0-RTT packet should be
+    # dropped, or kept until the Initial packet arrives.
+    def self.accept(packet : Bytes) : PacketHeader?
+      native = LibNgtcp2::PktHd.new
+      return unless LibNgtcp2.accept(pointerof(native), packet, packet.size) == 0
+      PacketHeader.new(native)
     end
 
-    # Write a Retry packet
-    #
-    # Retry packets are sent by servers to validate the client's address
-    # before allocating connection state (DoS protection).
-    #
-    # **Note**: This uses the crypto library's retry packet generation
-    # which handles encryption automatically. For low-level control,
-    # use `ngtcp2_pkt_write_retry` directly via `LibNgtcp2`.
-    #
-    # Returns the number of bytes written to the buffer, or nil on error.
-    #
-    # ```
-    # token = Ngtcp2::CryptoToken.generate_retry_token2(...)
-    # buffer = Bytes.new(1500)
-    # if written = Ngtcp2::Packet.write_retry(
-    #      buffer,
-    #      version: LibNgtcp2::NGTCP2_PROTO_VER_V1,
-    #      dcid: client_dcid,
-    #      scid: server_scid,
-    #      odcid: original_dcid,
-    #      token: token
-    #    )
-    #   send_udp_packet(buffer[0, written])
-    # end
-    # ```
-    def self.write_retry(
-      buffer : Bytes,
-      version : UInt32,
-      dcid : ConnectionID,
-      scid : ConnectionID,
-      odcid : ConnectionID,
-      token : Bytes,
-    ) : Int32?
-      # Use the crypto library's version which handles encryption
-      CryptoUtils.write_retry(buffer, version, dcid, scid, odcid, token)
+    # Decodes a long header. Returns nil if it is malformed.
+    def self.decode_long(packet : Bytes) : PacketHeader?
+      native = LibNgtcp2::PktHd.new
+      return if LibNgtcp2.pkt_decode_hd_long(pointerof(native), packet, packet.size) < 0
+      PacketHeader.new(native)
     end
 
-    # Write a Stateless Reset packet
-    #
-    # Stateless reset packets allow a server to close a connection without
-    # maintaining state, using only a pre-shared token.
-    #
-    # Returns the number of bytes written to the buffer, or nil on error.
-    #
-    # ```
-    # buffer = Bytes.new(1500)
-    # random_data = Random::Secure.random_bytes(16)
-    # if written = Ngtcp2::Packet.write_stateless_reset(
-    #      buffer,
-    #      stateless_reset_token: saved_token,
-    #      rand: random_data
-    #    )
-    #   send_udp_packet(buffer[0, written])
-    # end
-    # ```
-    def self.write_stateless_reset(
-      buffer : Bytes,
-      stateless_reset_token : Bytes,
-      rand : Bytes,
-    ) : Int32?
-      raise ArgumentError.new("Token must be 16 bytes") unless stateless_reset_token.size == 16
-
-      written = LibNgtcp2.ngtcp2_pkt_write_stateless_reset(
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        stateless_reset_token.to_unsafe,
-        rand.to_unsafe,
-        LibC::SizeT.new(rand.size)
-      )
-
-      return if written < 0
-      written.to_i32
+    # Decodes a short header whose connection ID has *dcid_size* bytes. Returns
+    # nil if it is malformed.
+    def self.decode_short(packet : Bytes, dcid_size : Int) : PacketHeader?
+      check_cid_size(dcid_size)
+      native = LibNgtcp2::PktHd.new
+      return if LibNgtcp2.pkt_decode_hd_short(pointerof(native), packet, packet.size, dcid_size) < 0
+      PacketHeader.new(native)
     end
 
-    # Write a Version Negotiation packet
-    #
-    # Version negotiation packets inform the client which QUIC versions
-    # the server supports when the client uses an unsupported version.
-    #
-    # Returns the number of bytes written to the buffer, or nil on error.
-    #
-    # ```
-    # buffer = Bytes.new(1500)
-    # supported_versions = [LibNgtcp2::NGTCP2_PROTO_VER_V1]
-    # if written = Ngtcp2::Packet.write_version_negotiation(
-    #      buffer,
-    #      dcid: client_dcid.to_bytes,
-    #      scid: server_scid.to_bytes,
-    #      supported_versions: supported_versions
-    #    )
-    #   send_udp_packet(buffer[0, written])
-    # end
-    # ```
-    def self.write_version_negotiation(
-      buffer : Bytes,
-      dcid : Bytes,
-      scid : Bytes,
-      supported_versions : Array(UInt32),
-    ) : Int32?
-      # Generate random byte for unused field
-      unused_random = Random::Secure.rand(256).to_u8
-
-      written = LibNgtcp2.ngtcp2_pkt_write_version_negotiation(
-        buffer.to_unsafe,
-        LibC::SizeT.new(buffer.size),
-        unused_random,
-        dcid.to_unsafe,
-        LibC::SizeT.new(dcid.size),
-        scid.to_unsafe,
-        LibC::SizeT.new(scid.size),
-        supported_versions.to_unsafe,
-        LibC::SizeT.new(supported_versions.size)
-      )
-
-      return if written < 0
-      written.to_i32
+    # Writes a Version Negotiation packet in response to *request*.
+    def self.write_version_negotiation(dest : Bytes, request : VersionCID,
+                                       versions : Indexable(UInt32) = {QUIC_V1, QUIC_V2, GREASE_VERSION}) : Int32
+      raise ArgumentError.new("No versions to offer") if versions.empty?
+      raise ArgumentError.new("Only long header packets can be answered") unless request.long_header?
+      list = Array(UInt32).new(versions.size) { |index| versions[index] }
+      # The names are those of the packet written, so they are swapped.
+      check LibNgtcp2.pkt_write_version_negotiation(dest, dest.size, Random::Secure.rand(UInt8),
+        request.scid, request.scid.size, request.dcid, request.dcid.size, list, list.size)
     end
 
-    # Decode version and connection IDs from a packet
+    # Writes a stateless reset (RFC 9000 section 10.3) in response to a packet
+    # of *trigger_size* bytes that belongs to no connection.
     #
-    # This is useful for servers to validate incoming packets before
-    # creating a connection. It extracts the QUIC version, destination
-    # connection ID (DCID), and source connection ID (SCID).
-    #
-    # Parameters:
-    # - packet: The raw packet data
-    # - short_dcid_len: Expected DCID length for short header packets (usually 8)
-    #
-    # Returns a `VersionCID` object or nil on error.
-    #
-    # ```
-    # if vcid = Ngtcp2::Packet.decode_version_cid(packet_data, 8)
-    #   puts "Version: #{vcid.version.to_s(16)}"
-    #   puts "DCID: #{vcid.dcid.hexstring}"
-    #   puts "SCID: #{vcid.scid.hexstring}"
-    # end
-    # ```
-    def self.decode_version_cid(packet : Bytes, short_dcid_len : Int32 = 8) : VersionCID?
-      vcid = LibNgtcp2::VersionCID.new
-      result = LibNgtcp2.ngtcp2_pkt_decode_version_cid(
-        pointerof(vcid),
-        packet.to_unsafe,
-        LibC::SizeT.new(packet.size),
-        LibC::SizeT.new(short_dcid_len)
-      )
-
-      return if result != 0
-
-      # Copy the CID data to Crystal Bytes objects
-      dcid = Bytes.new(vcid.dcidlen.to_i32)
-      dcid.copy_from(vcid.dcid, vcid.dcidlen.to_i32) if vcid.dcidlen > 0
-
-      scid = Bytes.new(vcid.scidlen.to_i32)
-      scid.copy_from(vcid.scid, vcid.scidlen.to_i32) if vcid.scidlen > 0
-
-      VersionCID.new(vcid.version, dcid, scid)
+    # The reset is always smaller than the trigger, so that two endpoints cannot
+    # keep resetting each other. Returns 0 and writes nothing if the trigger is
+    # too small to be answered. Limit the rate at which resets are sent.
+    def self.write_stateless_reset(dest : Bytes, token : StatelessResetToken, trigger_size : Int) : Int32
+      size = Math.min(trigger_size - 1, STATELESS_RESET_SIZE)
+      random_size = size - StatelessResetToken::SIZE
+      return 0 if random_size < LibNgtcp2::MIN_STATELESS_RESET_RANDLEN
+      random = uninitialized UInt8[STATELESS_RESET_SIZE]
+      Random::Secure.random_bytes(random.to_slice)
+      native = token.to_native
+      check LibNgtcp2.pkt_write_stateless_reset2(dest, dest.size, pointerof(native), random, random_size)
     end
 
-    # Decode a long header packet
-    #
-    # Long header packets are used during the handshake phase (Initial,
-    # 0-RTT, Handshake, Retry). This decodes the full packet header.
-    #
-    # Returns a `Header` object and the number of bytes consumed,
-    # or nil on error.
-    #
-    # ```
-    # if result = Ngtcp2::Packet.decode_header_long(packet_data)
-    #   header, consumed = result
-    #   puts "Packet type: #{header.type}"
-    #   puts "Version: #{header.version.to_s(16)}"
-    #   puts "Consumed #{consumed} bytes"
-    # end
-    # ```
-    def self.decode_header_long(packet : Bytes) : {Header, Int32}?
-      hd = LibNgtcp2::PktHd.new
-      consumed = LibNgtcp2.ngtcp2_pkt_decode_hd_long(
-        pointerof(hd),
-        packet.to_unsafe,
-        LibC::SizeT.new(packet.size)
-      )
-
-      return if consumed < 0
-
-      # Extract token if present
-      token = if hd.tokenlen > 0 && !hd.token.null?
-                token_bytes = Bytes.new(hd.tokenlen.to_i32)
-                token_bytes.copy_from(hd.token, hd.tokenlen.to_i32)
-                token_bytes
-              end
-
-      # Extract CID bytes from the struct
-      dcid_bytes = Bytes.new(hd.dcid.datalen.to_i) { |i| hd.dcid.data[i] }
-
-      # SCID is present in long headers
-      scid = if hd.scid.datalen > 0
-               scid_bytes = Bytes.new(hd.scid.datalen.to_i) { |i| hd.scid.data[i] }
-               ConnectionID.new(scid_bytes)
-             end
-
-      header = Header.new(
-        dcid: ConnectionID.new(dcid_bytes),
-        scid: scid,
-        packet_number: hd.pkt_num,
-        token: token,
-        version: hd.version,
-        type: hd.type,
-        flags: hd.flags
-      )
-
-      {header, consumed.to_i32}
+    # Writes a Retry packet in response to the Initial packet with *header*.
+    # *scid* is a new connection ID that the client will send its next Initial
+    # packet to, and *token* comes from `TokenSecret#retry_token`.
+    def self.write_retry(dest : Bytes, header : PacketHeader, scid : ConnectionID, token : Bytes) : Int32
+      raise ArgumentError.new("A Retry packet needs a new connection ID") if scid == header.dcid
+      raise ArgumentError.new("A Retry packet needs a token") if token.empty?
+      client, retry, original = header.scid.to_native, scid.to_native, header.dcid.to_native
+      check LibNgtcp2Crypto.write_retry(dest, dest.size, header.version,
+        pointerof(client), pointerof(retry), pointerof(original), token, token.size)
     end
 
-    # Decode a short header packet
-    #
-    # Short header packets are used during the 1-RTT phase (after handshake).
-    # They have a minimal header for efficiency.
-    #
-    # Parameters:
-    # - packet: The raw packet data
-    # - dcid_len: Length of the destination connection ID
-    #
-    # Returns a `Header` object and the number of bytes consumed,
-    # or nil on error.
-    #
-    # ```
-    # if result = Ngtcp2::Packet.decode_header_short(packet_data, 8)
-    #   header, consumed = result
-    #   puts "Packet number: #{header.packet_number}"
-    #   puts "Consumed #{consumed} bytes"
-    # end
-    # ```
-    def self.decode_header_short(packet : Bytes, dcid_len : Int32) : {Header, Int32}?
-      hd = LibNgtcp2::PktHd.new
-      consumed = LibNgtcp2.ngtcp2_pkt_decode_hd_short(
-        pointerof(hd),
-        packet.to_unsafe,
-        LibC::SizeT.new(packet.size),
-        LibC::SizeT.new(dcid_len)
-      )
+    # Writes an Initial packet with a CONNECTION_CLOSE frame, which refuses the
+    # connection asked for by the Initial packet with *header*.
+    def self.write_connection_close(dest : Bytes, header : PacketHeader, error_code : TransportErrorCode,
+                                    reason : String = "") : Int32
+      client, server = header.scid.to_native, header.dcid.to_native
+      check LibNgtcp2Crypto.write_connection_close(dest, dest.size, header.version,
+        pointerof(client), pointerof(server), error_code.value, reason, reason.bytesize)
+    end
 
-      return if consumed < 0
+    private def self.check(result : LibC::SSizeT) : Int32
+      raise LibraryError.for(result) if result < 0
+      result.to_i32
+    end
 
-      # Extract CID bytes from the struct
-      dcid_bytes = Bytes.new(hd.dcid.datalen.to_i) { |i| hd.dcid.data[i] }
-
-      # Short headers don't have SCID
-      scid = if hd.scid.datalen > 0
-               scid_bytes = Bytes.new(hd.scid.datalen.to_i) { |i| hd.scid.data[i] }
-               ConnectionID.new(scid_bytes)
-             end
-
-      header = Header.new(
-        dcid: ConnectionID.new(dcid_bytes),
-        scid: scid,
-        packet_number: hd.pkt_num,
-        token: nil, # Short headers don't have tokens
-        version: hd.version,
-        type: hd.type,
-        flags: hd.flags
-      )
-
-      {header, consumed.to_i32}
+    private def self.check_cid_size(size : Int) : Nil
+      raise ArgumentError.new("Invalid connection ID size: #{size}") unless 0 <= size <= ConnectionID::MAX_SIZE
     end
   end
 end

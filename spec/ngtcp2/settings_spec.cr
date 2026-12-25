@@ -1,172 +1,63 @@
 require "../spec_helper"
 
 describe Ngtcp2::Settings do
-  describe ".new" do
-    it "creates Settings with ngtcp2 defaults" do
-      settings = Ngtcp2::Settings.new
-      settings.should_not be_nil
-    end
-
-    it "has default congestion control algorithm" do
-      settings = Ngtcp2::Settings.new
-      # Default is CUBIC
-      settings.congestion_control.should eq(Ngtcp2::LibNgtcp2::CCAlgo::CUBIC)
-    end
+  it "has the defaults of ngtcp2" do
+    settings = Ngtcp2::Settings.new
+    settings.congestion_control.cubic?.should be_true
+    settings.initial_rtt.should eq 333.milliseconds
+    settings.handshake_timeout.should be_nil
+    settings.max_tx_udp_payload_size.should eq 1452
+    settings.udp_payload_size_shaping?.should be_true
+    settings.pmtud?.should be_true
+    settings.original_version.should be_nil
   end
 
-  describe "#congestion_control" do
-    it "sets and gets congestion control algorithm" do
-      settings = Ngtcp2::Settings.new
-      settings.congestion_control(Ngtcp2::LibNgtcp2::CCAlgo::BBR)
-      settings.congestion_control.should eq(Ngtcp2::LibNgtcp2::CCAlgo::BBR)
-    end
-
-    it "supports builder pattern" do
-      settings = Ngtcp2::Settings.new
-        .congestion_control(Ngtcp2::LibNgtcp2::CCAlgo::RENO)
-
-      settings.congestion_control.should eq(Ngtcp2::LibNgtcp2::CCAlgo::RENO)
-    end
+  it "passes on everything" do
+    settings = Ngtcp2::Settings.new
+    settings.congestion_control = :bbr
+    settings.initial_rtt = 50.milliseconds
+    settings.max_tx_udp_payload_size = 9000
+    settings.udp_payload_size_shaping = false
+    settings.max_window = 1
+    settings.max_stream_window = 2
+    settings.ack_threshold = 3
+    settings.handshake_timeout = 4.seconds
+    settings.pmtud = false
+    settings.pmtud_probes = {1300, 9000}
+    settings.preferred_versions = {1_u32}
+    settings.available_versions = {1_u32, 0x6b3343cf_u32}
+    settings.original_version = 5_u32
+    settings.initial_packet_number = 6
+    settings.glitch_rate_limit_burst = 7
+    settings.glitch_rate_limit = 8
+    native = settings.to_native
+    {native.cc_algo, native.initial_rtt, native.max_tx_udp_payload_size, native.no_tx_udp_payload_size_shaping, native.max_window,
+     native.max_stream_window, native.ack_thresh, native.handshake_timeout, native.no_pmtud, native.original_version,
+     native.initial_pkt_num, native.glitch_ratelim_burst, native.glitch_ratelim_rate}.should eq(
+      {Ngtcp2::CongestionControl::BBR, 50_000_000, 9000, 1, 1, 2, 3, 4_000_000_000, 1, 5, 6, 7, 8})
+    Slice.new(native.pmtud_probes, native.pmtud_probeslen).to_a.should eq [1300, 9000]
+    Slice.new(native.preferred_versions, native.preferred_versionslen).to_a.should eq [1]
+    Slice.new(native.available_versions, native.available_versionslen).to_a.should eq [1, 0x6b3343cf]
+    {settings.congestion_control.bbr?, settings.max_window, settings.max_stream_window, settings.ack_threshold, settings.handshake_timeout,
+     settings.pmtud?, settings.udp_payload_size_shaping?, settings.original_version, settings.initial_packet_number,
+     settings.glitch_rate_limit_burst, settings.glitch_rate_limit}.should eq({true, 1, 2, 3, 4.seconds, false, false, 5, 6, 7, 8})
+    settings.handshake_timeout = nil
+    settings.to_native.handshake_timeout.should eq UInt64::MAX
   end
 
-  describe "#max_tx_udp_payload_size" do
-    it "sets and gets max UDP payload size" do
-      settings = Ngtcp2::Settings.new
-      settings.max_tx_udp_payload_size(1200)
-      settings.max_tx_udp_payload_size.should eq(1200)
-    end
-
-    it "returns default when not set" do
-      settings = Ngtcp2::Settings.new
-      # Default should be DEFAULT_PACKET_BUFFER or similar
-      settings.max_tx_udp_payload_size.should be > 0
-    end
-
-    it "supports builder pattern" do
-      settings = Ngtcp2::Settings.new
-        .max_tx_udp_payload_size(1300)
-
-      settings.max_tx_udp_payload_size.should eq(1300)
-    end
-  end
-
-  describe "#initial_timestamp" do
-    it "sets and gets initial timestamp" do
-      # ngtcp2 uses monotonic timestamps - get elapsed nanoseconds from a reference point
-      reference = Time.instant
-      ts = (Time.instant - reference).total_nanoseconds.to_u64
-      settings = Ngtcp2::Settings.new
-      settings.initial_timestamp(ts)
-      settings.initial_timestamp.should eq(ts)
-    end
-
-    it "supports builder pattern" do
-      ts = 123456_u64
-      settings = Ngtcp2::Settings.new
-        .initial_timestamp(ts)
-
-      settings.initial_timestamp.should eq(ts)
-    end
-  end
-
-  describe "#initial_rtt" do
-    it "sets and gets initial RTT" do
-      rtt = 25.milliseconds
-      settings = Ngtcp2::Settings.new
-      settings.initial_rtt(rtt)
-      settings.initial_rtt.should eq(rtt)
-    end
-
-    it "supports builder pattern" do
-      rtt = 50.milliseconds
-      settings = Ngtcp2::Settings.new
-        .initial_rtt(rtt)
-
-      settings.initial_rtt.should eq(rtt)
-    end
-  end
-
-  describe "#max_window" do
-    it "sets and gets max window" do
-      settings = Ngtcp2::Settings.new
-      settings.max_window(10_000_000_u64)
-      settings.max_window.should eq(10_000_000_u64)
-    end
-
-    it "supports builder pattern" do
-      settings = Ngtcp2::Settings.new
-        .max_window(5_000_000_u64)
-
-      settings.max_window.should eq(5_000_000_u64)
-    end
-  end
-
-  describe "#max_stream_window" do
-    it "sets and gets max stream window" do
-      settings = Ngtcp2::Settings.new
-      settings.max_stream_window(3_000_000_u64)
-      settings.max_stream_window.should eq(3_000_000_u64)
-    end
-
-    it "supports builder pattern" do
-      settings = Ngtcp2::Settings.new
-        .max_stream_window(2_000_000_u64)
-
-      settings.max_stream_window.should eq(2_000_000_u64)
-    end
-  end
-
-  describe "#handshake_timeout" do
-    it "sets and gets handshake timeout" do
-      timeout = 10.seconds
-      settings = Ngtcp2::Settings.new
-      settings.handshake_timeout(timeout)
-      settings.handshake_timeout.should eq(timeout)
-    end
-
-    it "supports builder pattern" do
-      timeout = 30.seconds
-      settings = Ngtcp2::Settings.new
-        .handshake_timeout(timeout)
-
-      settings.handshake_timeout.should eq(timeout)
-    end
-  end
-
-  describe "builder pattern chaining" do
-    it "supports chaining multiple setters" do
-      settings = Ngtcp2::Settings.new
-        .congestion_control(Ngtcp2::LibNgtcp2::CCAlgo::BBR)
-        .max_tx_udp_payload_size(1400)
-        .initial_rtt(25.milliseconds)
-        .max_window(10_000_000_u64)
-        .max_stream_window(5_000_000_u64)
-        .handshake_timeout(30.seconds)
-
-      settings.congestion_control.should eq(Ngtcp2::LibNgtcp2::CCAlgo::BBR)
-      settings.max_tx_udp_payload_size.should eq(1400)
-      settings.initial_rtt.should eq(25.milliseconds)
-      settings.max_window.should eq(10_000_000_u64)
-      settings.max_stream_window.should eq(5_000_000_u64)
-      settings.handshake_timeout.should eq(30.seconds)
-    end
-  end
-
-  describe "#to_unsafe" do
-    it "returns a valid pointer for FFI calls" do
-      settings = Ngtcp2::Settings.new
-      ptr = settings.to_unsafe
-
-      ptr.should_not be_nil
-      ptr.null?.should be_false
-    end
-
-    it "pointer reflects changes made through builder methods" do
-      settings = Ngtcp2::Settings.new
-        .congestion_control(Ngtcp2::LibNgtcp2::CCAlgo::RENO)
-
-      ptr = settings.to_unsafe
-      ptr.value.cc_algo.should eq(Ngtcp2::LibNgtcp2::CCAlgo::RENO)
-    end
+  # ngtcp2 aborts the process for these.
+  it "rejects impossible values" do
+    settings = Ngtcp2::Settings.new
+    expect_raises(ArgumentError) { settings.initial_rtt = 0.seconds }
+    expect_raises(ArgumentError) { settings.max_tx_udp_payload_size = 1199 }
+    expect_raises(ArgumentError) { settings.max_tx_udp_payload_size = 65_528 }
+    expect_raises(ArgumentError) { settings.max_window = 1_u64 << 62 }
+    expect_raises(ArgumentError) { settings.max_stream_window = -1 }
+    expect_raises(ArgumentError) { settings.ack_threshold = 0 }
+    expect_raises(ArgumentError) { settings.handshake_timeout = -1.seconds }
+    expect_raises(ArgumentError) { settings.pmtud_probes = {1200} }
+    expect_raises(ArgumentError) { settings.preferred_versions = {5_u32} }
+    expect_raises(ArgumentError) { settings.available_versions = {5_u32} }
+    expect_raises(ArgumentError) { settings.initial_packet_number = Int32::MAX.to_i64 + 1 }
   end
 end

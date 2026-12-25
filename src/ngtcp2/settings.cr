@@ -1,428 +1,226 @@
 module Ngtcp2
-  # Crystal wrapper for `ngtcp2_settings` with a fluent builder pattern.
-  #
-  # Provides sensible defaults from `ngtcp2_settings_default_versioned` and
-  # chainable configuration methods for congestion control, timeouts, PMTUD,
-  # version negotiation, and logging callbacks.
+  # Local settings of a `Connection`. None of them are sent to the peer; see
+  # `TransportParams` for those. A `Settings` can be shared by any number of
+  # connections: they copy it.
   #
   # ```
   # settings = Ngtcp2::Settings.new
-  #   .initial_rtt(25.milliseconds)
-  #   .handshake_timeout(10.seconds)
-  #   .max_tx_udp_payload_size(1200)
+  # settings.congestion_control = :bbr
+  # settings.handshake_timeout = 10.seconds
   # ```
+  #
+  # Values are checked when they are assigned; what depends on other arguments
+  # is checked when a connection is created. Both raise `ArgumentError`.
   class Settings
-    # Default UDP packet buffer size in bytes (1452 bytes for IPv4 over 1500-byte MTU).
-    DEFAULT_PACKET_BUFFER = 1452
+    @native : LibNgtcp2::Settings
 
-    @settings : LibNgtcp2::Settings
-    @token_buf : Bytes? = nil
-    @preferred_versions_buf : Array(UInt32)? = nil
-    @available_versions_buf : Array(UInt32)? = nil
-    @pmtud_probes_buf : Array(UInt16)? = nil
+    # The versions this side prefers for compatible version negotiation
+    # (RFC 9368), best first. A client has to include the version it starts
+    # with. Empty means no preference.
+    getter preferred_versions = [] of UInt32
 
-    # Creates a new `Settings` instance initialized with ngtcp2 library defaults.
-    #
-    # ```
-    # settings = Ngtcp2::Settings.new
-    # ```
+    # The versions announced as available. Empty means the preferred versions
+    # or, for want of these, the version of the connection.
+    getter available_versions = [] of UInt32
+
+    # UDP payload sizes to try in path MTU discovery, in order. Empty means
+    # ngtcp2's defaults.
+    getter pmtud_probes = [] of UInt16
+
     def initialize
-      @settings = LibNgtcp2::Settings.new
-      LibNgtcp2.ngtcp2_settings_default_versioned(LibNgtcp2::NGTCP2_SETTINGS_VERSION, pointerof(@settings))
+      @native = uninitialized LibNgtcp2::Settings
+      LibNgtcp2.settings_default(LibNgtcp2::SETTINGS_VERSION, pointerof(@native))
     end
 
-    # Set the congestion control algorithm
-    #
-    # ```
-    # settings.congestion_control(LibNgtcp2::CCAlgo::CUBIC)
-    # ```
-    def congestion_control(algo : LibNgtcp2::CCAlgo) : self
-      @settings.cc_algo = algo
-      self
+    def congestion_control : CongestionControl
+      @native.cc_algo
     end
 
-    # Returns the configured congestion control algorithm.
-    #
-    # ```
-    # settings.congestion_control
-    # ```
-    def congestion_control : LibNgtcp2::CCAlgo
-      @settings.cc_algo
+    def congestion_control=(value : CongestionControl)
+      @native.cc_algo = value
     end
 
-    # Set the maximum UDP payload size for transmission
-    #
-    # ```
-    # settings.max_tx_udp_payload_size(1200)
-    # ```
-    def max_tx_udp_payload_size(size : Int32) : self
-      @settings.max_tx_udp_payload_size = LibC::SizeT.new(size)
-      self
-    end
-
-    # Returns the maximum UDP payload size for transmission (defaults to `DEFAULT_PACKET_BUFFER`).
-    #
-    # ```
-    # settings.max_tx_udp_payload_size # => 1452
-    # ```
-    def max_tx_udp_payload_size : Int32
-      max = @settings.max_tx_udp_payload_size
-      max > 0 ? max.to_i : DEFAULT_PACKET_BUFFER
-    end
-
-    # Set the initial timestamp (for testing)
-    #
-    # ```
-    # reference = Time.instant
-    # ts = (Time.instant - reference).total_nanoseconds.to_u64
-    # settings.initial_timestamp(ts)
-    # ```
-    def initial_timestamp(ts : UInt64) : self
-      @settings.initial_ts = ts
-      self
-    end
-
-    # Returns the configured initial timestamp in nanoseconds.
-    #
-    # ```
-    # settings.initial_timestamp
-    # ```
-    def initial_timestamp : UInt64
-      @settings.initial_ts
-    end
-
-    # Set the initial RTT estimate
-    #
-    # ```
-    # settings.initial_rtt(25.milliseconds)
-    # ```
-    def initial_rtt(duration : Time::Span) : self
-      @settings.initial_rtt = duration.total_nanoseconds.to_u64
-      self
-    end
-
-    # Returns the initial RTT estimate as a `Time::Span`.
-    #
-    # ```
-    # settings.initial_rtt
-    # ```
+    # The round-trip time assumed until one is measured.
     def initial_rtt : Time::Span
-      Time::Span.new(nanoseconds: @settings.initial_rtt.to_i64)
+      Ngtcp2.span(@native.initial_rtt)
     end
 
-    # Set the maximum connection window size
-    #
-    # ```
-    # settings.max_window(10_000_000)
-    # ```
-    def max_window(size : UInt64) : self
-      @settings.max_window = size
-      self
+    def initial_rtt=(value : Time::Span)
+      raise ArgumentError.new("initial_rtt must be positive") unless value.positive?
+      @native.initial_rtt = Ngtcp2.nanoseconds(value)
+      value
     end
 
-    # Returns the maximum connection-level receive window size in bytes.
-    #
-    # ```
-    # settings.max_window
-    # ```
+    # Bounds the size of the datagrams sent. Path MTU discovery stays below it.
+    def max_tx_udp_payload_size : Int32
+      @native.max_tx_udp_payload_size.to_i32
+    end
+
+    def max_tx_udp_payload_size=(value : Int)
+      unless MIN_UDP_PAYLOAD_SIZE <= value <= MAX_UDP_PAYLOAD_SIZE
+        raise ArgumentError.new("max_tx_udp_payload_size out of range: #{value}")
+      end
+      @native.max_tx_udp_payload_size = value
+      value
+    end
+
+    # Whether datagrams stay at 1200 bytes until path MTU discovery finds a
+    # larger size to work. When false they are as large as
+    # `#max_tx_udp_payload_size` and the peer allow, which is for paths of
+    # known MTU.
+    def udp_payload_size_shaping? : Bool
+      @native.no_tx_udp_payload_size_shaping == 0
+    end
+
+    def udp_payload_size_shaping=(value : Bool)
+      @native.no_tx_udp_payload_size_shaping = value ? 0_u8 : 1_u8
+      value
+    end
+
+    # Enables flow control auto-tuning of the connection window up to this
+    # size. Zero, the default, disables it.
     def max_window : UInt64
-      @settings.max_window
+      @native.max_window
     end
 
-    # Set the maximum stream window size
-    #
-    # ```
-    # settings.max_stream_window(5_000_000)
-    # ```
-    def max_stream_window(size : UInt64) : self
-      @settings.max_stream_window = size
-      self
+    def max_window=(value : Int)
+      @native.max_window = Ngtcp2.varint(value, "max_window")
+      value
     end
 
-    # Returns the maximum per-stream receive window size in bytes.
-    #
-    # ```
-    # settings.max_stream_window
-    # ```
+    # Enables flow control auto-tuning of stream windows up to this size. Zero,
+    # the default, disables it.
     def max_stream_window : UInt64
-      @settings.max_stream_window
+      @native.max_stream_window
     end
 
-    # Set the handshake timeout
-    #
-    # ```
-    # settings.handshake_timeout(10.seconds)
-    # ```
-    def handshake_timeout(duration : Time::Span) : self
-      @settings.handshake_timeout = duration.total_nanoseconds.to_u64
-      self
+    def max_stream_window=(value : Int)
+      @native.max_stream_window = Ngtcp2.varint(value, "max_stream_window")
+      value
     end
 
-    # Returns the configured handshake timeout as a `Time::Span`.
-    #
-    # ```
-    # settings.handshake_timeout
-    # ```
-    def handshake_timeout : Time::Span
-      Time::Span.new(nanoseconds: @settings.handshake_timeout.to_i64)
+    # How many ack-eliciting packets are received before an ACK is sent at once.
+    def ack_threshold : Int32
+      @native.ack_thresh.to_i32
     end
 
-    # Set the ACK threshold
-    #
-    # ```
-    # settings.ack_thresh(2)
-    # ```
-    def ack_thresh(threshold : Int32) : self
-      @settings.ack_thresh = LibC::SizeT.new(threshold)
-      self
+    def ack_threshold=(value : Int)
+      raise ArgumentError.new("ack_threshold out of range: #{value}") unless 1 <= value <= Int32::MAX
+      @native.ack_thresh = value
+      value
     end
 
-    # Returns the ACK threshold (number of ACK-eliciting packets before sending an immediate ACK).
-    #
-    # ```
-    # settings.ack_thresh
-    # ```
-    def ack_thresh : Int32
-      @settings.ack_thresh.to_i
+    # How long the handshake may take before `Connection#handle_expiry` raises
+    # `HandshakeTimeoutError`. Nil, the default, means no limit.
+    def handshake_timeout : Time::Span?
+      Ngtcp2.span(@native.handshake_timeout) unless @native.handshake_timeout == UInt64::MAX
     end
 
-    # Disable TX UDP payload size shaping
-    #
-    # ```
-    # settings.no_tx_udp_payload_size_shaping(true)
-    # ```
-    def no_tx_udp_payload_size_shaping(disable : Bool) : self
-      @settings.no_tx_udp_payload_size_shaping = disable ? 1_u8 : 0_u8
-      self
+    def handshake_timeout=(value : Time::Span?)
+      @native.handshake_timeout = value ? Ngtcp2.nanoseconds(value) : UInt64::MAX
+      value
     end
 
-    # Returns `true` if TX UDP payload size shaping is disabled.
-    #
-    # ```
-    # settings.no_tx_udp_payload_size_shaping?
-    # ```
-    def no_tx_udp_payload_size_shaping? : Bool
-      @settings.no_tx_udp_payload_size_shaping != 0
+    # Whether path MTU discovery is done. It is by default.
+    def pmtud? : Bool
+      @native.no_pmtud == 0
     end
 
-    # Set the original QUIC version
-    #
-    # ```
-    # settings.original_version(LibNgtcp2::NGTCP2_PROTO_VER_V1)
-    # ```
-    def original_version(version : UInt32) : self
-      @settings.original_version = version
-      self
+    def pmtud=(value : Bool)
+      @native.no_pmtud = value ? 0_u8 : 1_u8
+      value
     end
 
-    # Returns the original QUIC version offered by the client.
-    #
-    # ```
-    # settings.original_version
-    # ```
-    def original_version : UInt32
-      @settings.original_version
+    def pmtud_probes=(values : Enumerable(Int))
+      @pmtud_probes = values.to_a.map do |value|
+        unless MIN_UDP_PAYLOAD_SIZE < value <= MAX_UDP_PAYLOAD_SIZE
+          raise ArgumentError.new("Path MTU probe size out of range: #{value}")
+        end
+        value.to_u16
+      end
+      values
     end
 
-    # Disable Path MTU Discovery
-    #
-    # ```
-    # settings.no_pmtud(true)
-    # ```
-    def no_pmtud(disable : Bool) : self
-      @settings.no_pmtud = disable ? 1_u8 : 0_u8
-      self
+    def preferred_versions=(values : Enumerable(UInt32))
+      values.each do |version|
+        raise ArgumentError.new("Unsupported version: 0x#{version.to_s(16)}") unless Ngtcp2.supported_version?(version)
+      end
+      @preferred_versions = values.to_a
+      values
     end
 
-    # Returns `true` if Path MTU Discovery (PMTUD) is disabled.
-    #
-    # ```
-    # settings.no_pmtud?
-    # ```
-    def no_pmtud? : Bool
-      @settings.no_pmtud != 0
+    def available_versions=(values : Enumerable(UInt32))
+      values.each do |version|
+        unless Ngtcp2.supported_version?(version) || Ngtcp2.reserved_version?(version)
+          raise ArgumentError.new("Unsupported version: 0x#{version.to_s(16)}")
+        end
+      end
+      @available_versions = values.to_a
+      values
     end
 
-    # Set the initial packet number
-    #
-    # ```
-    # settings.initial_pkt_num(100)
-    # ```
-    def initial_pkt_num(pkt_num : UInt32) : self
-      @settings.initial_pkt_num = pkt_num
-      self
+    # For a client that reconnects because of a Version Negotiation packet: the
+    # version it tried first. Lets the server detect a downgrade attack.
+    def original_version : UInt32?
+      @native.original_version unless @native.original_version == 0
     end
 
-    # Returns the configured initial packet number.
-    #
-    # ```
-    # settings.initial_pkt_num
-    # ```
-    def initial_pkt_num : UInt32
-      @settings.initial_pkt_num
+    def original_version=(value : UInt32?)
+      @native.original_version = value || 0_u32
+      value
     end
 
-    # Set the glitch rate limit burst
-    #
-    # ```
-    # settings.glitch_ratelim_burst(1000)
-    # ```
-    def glitch_ratelim_burst(burst : UInt64) : self
-      @settings.glitch_ratelim_burst = burst
-      self
+    # The first packet number used.
+    def initial_packet_number : UInt32
+      @native.initial_pkt_num
     end
 
-    # Returns the glitch rate-limiter burst limit.
-    #
-    # ```
-    # settings.glitch_ratelim_burst
-    # ```
-    def glitch_ratelim_burst : UInt64
-      @settings.glitch_ratelim_burst
+    def initial_packet_number=(value : Int)
+      raise ArgumentError.new("initial_packet_number out of range: #{value}") unless 0 <= value <= Int32::MAX
+      @native.initial_pkt_num = value.to_u32
+      value
     end
 
-    # Set the glitch rate limit rate
-    #
-    # ```
-    # settings.glitch_ratelim_rate(100)
-    # ```
-    def glitch_ratelim_rate(rate : UInt64) : self
-      @settings.glitch_ratelim_rate = rate
-      self
+    # Peers that keep doing suspicious but legal things are disconnected with
+    # `ErrorCode::ExcessiveLoad`: each spends a token, of which there are at most
+    # this many, refilled at `#glitch_rate_limit` per second.
+    def glitch_rate_limit_burst : UInt64
+      @native.glitch_ratelim_burst
     end
 
-    # Returns the glitch rate-limiter refill rate.
-    #
-    # ```
-    # settings.glitch_ratelim_rate
-    # ```
-    def glitch_ratelim_rate : UInt64
-      @settings.glitch_ratelim_rate
+    def glitch_rate_limit_burst=(value : Int)
+      @native.glitch_ratelim_burst = value.to_u64
+      value
     end
 
-    # Set the QLOG write callback
-    #
-    # Callback is invoked when QLOG data should be written.
-    # The callback receives: conn pointer, flags, data pointer, data length.
-    #
-    # ```
-    # qlog_callback = ->(conn : Void*, flags : UInt32, data : Void*, datalen : LibC::SizeT) {
-    #   # Write QLOG data
-    # }
-    # settings.qlog_write(qlog_callback)
-    # ```
-    def qlog_write(callback : LibNgtcp2::QlogWrite) : self
-      @settings.qlog_write = callback
-      self
+    # See `#glitch_rate_limit_burst`.
+    def glitch_rate_limit : UInt64
+      @native.glitch_ratelim_rate
     end
 
-    # Set the log printf callback
-    #
-    # Callback is invoked for debug logging output.
-    #
-    # ```
-    # log_callback = ->(user_data : Void*, fmt : UInt8*) {
-    #   # Handle log output
-    # }
-    # settings.log_printf(log_callback)
-    # ```
-    def log_printf(callback : Void*) : self
-      @settings.log_printf = callback
-      self
-    end
-
-    # Sets an address validation *token* (`Retry` or `NewToken`) for the connection.
-    #
-    # ```
-    # settings.token(token_bytes, Ngtcp2::LibNgtcp2::TokenType::NewToken)
-    # ```
-    def token(token : Bytes, token_type : LibNgtcp2::TokenType) : self
-      @token_buf = token
-      @settings.token = token.to_unsafe
-      @settings.tokenlen = LibC::SizeT.new(token.size)
-      @settings.token_type = token_type
-      self
-    end
-
-    # Returns the configured address validation token type.
-    #
-    # ```
-    # settings.token_type
-    # ```
-    def token_type : LibNgtcp2::TokenType
-      @settings.token_type
-    end
-
-    # Set custom random context
-    #
-    # Provides a custom random number generator context.
-    #
-    # ```
-    # rand_ctx = LibNgtcp2::RandCtx.new
-    # rand_ctx.native_handle = my_rng_context
-    # settings.rand_ctx(rand_ctx)
-    # ```
-    def rand_ctx(ctx : LibNgtcp2::RandCtx) : self
-      @settings.rand_ctx = ctx
-      self
-    end
-
-    # Set preferred QUIC versions
-    #
-    # Sets the list of QUIC versions this endpoint prefers, in order of preference.
-    #
-    # ```
-    # settings.preferred_versions([
-    #   LibNgtcp2::NGTCP2_PROTO_VER_V1,
-    #   LibNgtcp2::NGTCP2_PROTO_VER_V2,
-    # ])
-    # ```
-    def preferred_versions(versions : Array(UInt32)) : self
-      @preferred_versions_buf = versions
-      @settings.preferred_versions = versions.to_unsafe
-      @settings.preferred_versionslen = LibC::SizeT.new(versions.size)
-      self
-    end
-
-    # Set available QUIC versions
-    #
-    # Sets the list of QUIC versions this endpoint can support.
-    #
-    # ```
-    # settings.available_versions([
-    #   LibNgtcp2::NGTCP2_PROTO_VER_V1,
-    #   LibNgtcp2::NGTCP2_PROTO_VER_V2,
-    # ])
-    # ```
-    def available_versions(versions : Array(UInt32)) : self
-      @available_versions_buf = versions
-      @settings.available_versions = versions.to_unsafe
-      @settings.available_versionslen = LibC::SizeT.new(versions.size)
-      self
-    end
-
-    # Set Path MTU Discovery probe sizes
-    #
-    # Sets custom probe sizes for PMTUD. Probes are sent in order.
-    #
-    # ```
-    # settings.pmtud_probes([1200_u16, 1400_u16, 1500_u16])
-    # ```
-    def pmtud_probes(probes : Array(UInt16)) : self
-      @pmtud_probes_buf = probes
-      @settings.pmtud_probes = probes.to_unsafe
-      @settings.pmtud_probeslen = LibC::SizeT.new(probes.size)
-      self
+    def glitch_rate_limit=(value : Int)
+      @native.glitch_ratelim_rate = value.to_u64
+      value
     end
 
     # :nodoc:
-    # Returns a pointer to the underlying `LibNgtcp2::Settings` struct for FFI integration.
     #
-    # ```
-    # raw_ptr = settings.to_unsafe
-    # ```
-    def to_unsafe : Pointer(LibNgtcp2::Settings)
-      pointerof(@settings)
+    # The arrays pointed to belong to this object; ngtcp2 copies them.
+    def to_native : LibNgtcp2::Settings
+      native = @native
+      unless @preferred_versions.empty?
+        native.preferred_versions = @preferred_versions.to_unsafe
+        native.preferred_versionslen = @preferred_versions.size
+      end
+      unless @available_versions.empty?
+        native.available_versions = @available_versions.to_unsafe
+        native.available_versionslen = @available_versions.size
+      end
+      unless @pmtud_probes.empty?
+        native.pmtud_probes = @pmtud_probes.to_unsafe
+        native.pmtud_probeslen = @pmtud_probes.size
+      end
+      native
     end
   end
 end

@@ -1,222 +1,196 @@
 require "../spec_helper"
 
+private CLIENT = Socket::IPAddress.new("192.0.2.1", 5000)
+
+private def initial_packet(version = Ngtcp2::QUIC_V1, token = Bytes.empty, scid = Ngtcp2::ConnectionID.random(5),
+                           dcid = Ngtcp2::ConnectionID.random(12)) : Bytes
+  client = Ngtcp2::Connection.client(tls: Fixtures.client_tls, server_name: "server.example",
+    path: Ngtcp2::Path.new(Pair::CLIENT_ADDRESS, Pair::SERVER_ADDRESS), version: version, scid: scid, dcid: dcid, token: token)
+  buffer = Bytes.new(1200)
+  size = client.write_packet(buffer).size
+  client.destroy
+  buffer[0, size]
+end
+
 describe Ngtcp2::Packet do
-  describe "VersionCID" do
-    it "stores version and connection IDs" do
-      dcid = Bytes[0x01, 0x02, 0x03]
-      scid = Bytes[0x04, 0x05, 0x06]
-      vcid = Ngtcp2::Packet::VersionCID.new(0x00000001_u32, dcid, scid)
-
-      vcid.version.should eq(0x00000001_u32)
-      vcid.dcid.should eq(dcid)
-      vcid.scid.should eq(scid)
-    end
-  end
-
-  describe ".write_stateless_reset" do
-    it "writes a stateless reset packet" do
-      buffer = Bytes.new(1500)
-      token = Random::Secure.random_bytes(16)
-      rand = Random::Secure.random_bytes(8)
-
-      written = Ngtcp2::Packet.write_stateless_reset(buffer, token, rand)
-
-      written.should be_a(Int32)
-      if w = written
-        w.should be > 0
-        w.should be <= buffer.size
-      end
-    end
-
-    it "requires 16-byte token" do
-      buffer = Bytes.new(1500)
-      invalid_token = Bytes.new(8) # Too short
-      rand = Bytes.new(8)
-
-      expect_raises(ArgumentError, "Token must be 16 bytes") do
-        Ngtcp2::Packet.write_stateless_reset(buffer, invalid_token, rand)
-      end
-    end
-  end
-
-  describe ".write_version_negotiation" do
-    it "writes a version negotiation packet" do
-      buffer = Bytes.new(1500)
-      dcid = Bytes[0x01, 0x02, 0x03, 0x04]
-      scid = Bytes[0x05, 0x06, 0x07, 0x08]
-      versions = [Ngtcp2::LibNgtcp2::NGTCP2_PROTO_VER_V1]
-
-      written = Ngtcp2::Packet.write_version_negotiation(buffer, dcid, scid, versions)
-
-      written.should be_a(Int32)
-      written.as(Int32).should be > 0
-    end
-  end
-
-  describe ".write_retry" do
-    it "writes a retry packet" do
-      buffer = Bytes.new(1500)
-      dcid = Ngtcp2::ConnectionID.random(8)
-      scid = Ngtcp2::ConnectionID.random(8)
-      odcid = Ngtcp2::ConnectionID.random(8)
-      token = Random::Secure.random_bytes(32)
-
-      written = Ngtcp2::Packet.write_retry(
-        buffer,
-        Ngtcp2::LibNgtcp2::NGTCP2_PROTO_VER_V1,
-        dcid,
-        scid,
-        odcid,
-        token
-      )
-
-      written.should be_a(Int32)
-      written.as(Int32).should be > 0
-    end
-  end
+  scid = Ngtcp2::ConnectionID.new(Bytes[1, 2, 3])
+  dcid = Ngtcp2::ConnectionID.new(Bytes[1, 2, 3, 4, 5, 6, 7, 8, 9])
 
   describe ".decode_version_cid" do
-    it "decodes version and CIDs from packet" do
-      # Create a minimal Initial packet with version negotiation info
-      # Format: flags(1) + version(4) + dcid_len(1) + dcid + scid_len(1) + scid
-      dcid = Bytes[0x01, 0x02, 0x03, 0x04]
-      scid = Bytes[0x05, 0x06, 0x07, 0x08]
+    it "decodes long headers" do
+      ids = Ngtcp2::Packet.decode_version_cid(initial_packet(scid: scid, dcid: dcid), 16).should_not(be_nil)
+      {ids.version, ids.long_header?, ids.negotiation_required?}.should eq({1_u32, true, false})
+      ids.dcid.should eq dcid.bytes
+      ids.scid.should eq scid.bytes
+    end
 
-      packet = Bytes.new(256)
-      offset = 0
+    it "decodes short headers with the given size, including zero" do
+      packet = Bytes[0x40, 1, 2, 3, 4]
+      ids = Ngtcp2::Packet.decode_version_cid(packet, 3).should_not(be_nil)
+      {ids.version, ids.long_header?, ids.dcid, ids.scid}.should eq({0_u32, false, Bytes[1, 2, 3], Bytes.empty})
+      Ngtcp2::Packet.decode_version_cid(packet, 0).should_not(be_nil).dcid.should be_empty
+      Ngtcp2::Packet.decode_version_cid(packet, 5).should be_nil
+      expect_raises(ArgumentError) { Ngtcp2::Packet.decode_version_cid(packet, 21) }
+    end
 
-      # Long header flag (Initial)
-      packet[offset] = 0xc0_u8
-      offset += 1
+    it "decodes long connection IDs of unknown versions" do
+      packet = Bytes.new(1200, 0xaa)
+      Bytes[0xc0, 0x55, 0x55, 0x55, 0x55, 200].copy_to(packet)
+      packet[206] = 100
+      ids = Ngtcp2::Packet.decode_version_cid(packet, 16).should_not(be_nil)
+      {ids.version, ids.negotiation_required?, ids.dcid.size, ids.scid.size}.should eq({0x55555555_u32, true, 200, 100})
+    end
 
-      # Version (v1)
-      version = Ngtcp2::LibNgtcp2::NGTCP2_PROTO_VER_V1
-      packet[offset] = ((version >> 24) & 0xFF).to_u8
-      packet[offset + 1] = ((version >> 16) & 0xFF).to_u8
-      packet[offset + 2] = ((version >> 8) & 0xFF).to_u8
-      packet[offset + 3] = (version & 0xFF).to_u8
-      offset += 4
-
-      # DCID length
-      packet[offset] = dcid.size.to_u8
-      offset += 1
-
-      # DCID
-      dcid.each_with_index do |byte, i|
-        packet[offset + i] = byte
-      end
-      offset += dcid.size
-
-      # SCID length
-      packet[offset] = scid.size.to_u8
-      offset += 1
-
-      # SCID
-      scid.each_with_index do |byte, i|
-        packet[offset + i] = byte
-      end
-      offset += scid.size
-
-      # Decode it
-      vcid = Ngtcp2::Packet.decode_version_cid(packet[0, offset])
-
-      vcid.should_not be_nil
-      if v = vcid
-        v.version.should eq(version)
-        v.dcid.should eq(dcid)
-        v.scid.should eq(scid)
-      end
+    it "drops what must not be answered" do
+      packet = initial_packet
+      packet[1] = 0x55
+      Ngtcp2::Packet.decode_version_cid(packet[0, 1199], 16).should be_nil
+      Ngtcp2::Packet.decode_version_cid(Bytes.empty, 16).should be_nil
+      Ngtcp2::Packet.decode_version_cid(Bytes[0xc0, 0, 0], 16).should be_nil
     end
   end
 
-  describe ".decode_header_long" do
-    it "decodes long header packet" do
-      # Create a minimal Initial packet
-      dcid = Bytes[0x01, 0x02, 0x03, 0x04]
-      scid = Bytes[0x05, 0x06, 0x07, 0x08]
+  describe ".accept" do
+    it "accepts Initial packets" do
+      header = Ngtcp2::Packet.accept(initial_packet(token: "token".to_slice, scid: scid, dcid: dcid)).should_not(be_nil)
+      header.type.initial?.should be_true
+      {header.version, header.dcid, header.scid, header.token}.should eq({1_u32, dcid, scid, "token".to_slice})
+      Ngtcp2::Packet.accept(initial_packet(scid: Ngtcp2::ConnectionID::EMPTY)).should_not(be_nil).scid.should be_empty
+    end
 
-      packet = Bytes.new(256)
-      offset = 0
-
-      # Long header flag (Initial, packet number length = 1)
-      packet[offset] = 0xc0_u8
-      offset += 1
-
-      # Version
-      version = Ngtcp2::LibNgtcp2::NGTCP2_PROTO_VER_V1
-      packet[offset] = ((version >> 24) & 0xFF).to_u8
-      packet[offset + 1] = ((version >> 16) & 0xFF).to_u8
-      packet[offset + 2] = ((version >> 8) & 0xFF).to_u8
-      packet[offset + 3] = (version & 0xFF).to_u8
-      offset += 4
-
-      # DCID
-      packet[offset] = dcid.size.to_u8
-      offset += 1
-      dcid.each_with_index { |byte, i| packet[offset + i] = byte }
-      offset += dcid.size
-
-      # SCID
-      packet[offset] = scid.size.to_u8
-      offset += 1
-      scid.each_with_index { |byte, i| packet[offset + i] = byte }
-      offset += scid.size
-
-      # Token length (0)
-      packet[offset] = 0_u8
-      offset += 1
-
-      # Length (variable-length integer encoding: 2 bytes for length 100)
-      packet[offset] = 0x40_u8
-      packet[offset + 1] = 100_u8
-      offset += 2
-
-      # Packet number (1 byte)
-      packet[offset] = 0x00_u8
-      offset += 1
-
-      # Decode it
-      result = Ngtcp2::Packet.decode_header_long(packet[0, offset])
-
-      result.should_not be_nil
-      if r = result
-        hd, consumed = r
-        hd.version.should eq(version)
-        consumed.should be > 0
-      end
+    it "rejects everything else" do
+      Ngtcp2::Packet.accept(initial_packet[0, 1000]).should be_nil
+      Ngtcp2::Packet.accept(initial_packet(dcid: dcid).dup.tap { |packet| packet[1] = 0x55 }).should be_nil
+      Ngtcp2::Packet.accept(Bytes.new(1200, 0x40)).should be_nil
+      Ngtcp2::Packet.accept(Bytes.empty).should be_nil
     end
   end
 
-  describe ".decode_header_short" do
-    it "decodes short header packet" do
-      # Create a minimal 1-RTT packet (short header)
-      dcid = Bytes[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+  it "decodes headers" do
+    header = Ngtcp2::Packet.decode_long(initial_packet(Ngtcp2::QUIC_V2, scid: scid, dcid: dcid)).should_not(be_nil)
+    {header.type, header.version, header.dcid, header.scid}.should eq({Ngtcp2::PacketType::Initial, Ngtcp2::QUIC_V2, dcid, scid})
+    header.token.should be_empty
+    Ngtcp2::Packet.decode_long(Bytes[0x40, 1]).should be_nil
 
-      packet = Bytes.new(256)
-      offset = 0
+    header = Ngtcp2::Packet.decode_short(Bytes[0x40, 1, 2, 3, 0], 3).should_not(be_nil)
+    {header.type, header.dcid}.should eq({Ngtcp2::PacketType::OneRTT, scid})
+    Ngtcp2::Packet.decode_short(Bytes[0x40, 1, 2], 0).should_not(be_nil).dcid.should be_empty
+    Ngtcp2::Packet.decode_short(Bytes[0x40, 1], 3).should be_nil
+  end
 
-      # Short header flag (spin bit = 0, key phase = 0, packet number length = 1)
-      packet[offset] = 0x40_u8
-      offset += 1
+  it "writes Version Negotiation packets" do
+    packet = initial_packet(scid: scid, dcid: dcid)
+    packet[1] = 0x55
+    request = Ngtcp2::Packet.decode_version_cid(packet, 16).should_not(be_nil)
+    dest = Bytes.new(100)
+    size = Ngtcp2::Packet.write_version_negotiation(dest, request)
+    # RFC 9000 section 17.2.1, with the connection IDs swapped.
+    dest[0].bit(7).should eq 1
+    dest[1, size - 1].should eq Bytes[0, 0, 0, 0, 3] + scid.bytes + Bytes[9] + dcid.bytes +
+                                Bytes[0, 0, 0, 1, 0x6b, 0x33, 0x43, 0xcf, 0x1a, 0x2a, 0x3a, 0x4a]
+    expect_raises(Ngtcp2::LibraryError) { Ngtcp2::Packet.write_version_negotiation(Bytes.new(10), request) }.code.no_buffer?.should be_true
+    expect_raises(ArgumentError) { Ngtcp2::Packet.write_version_negotiation(dest, request, [] of UInt32) }
+    short = Ngtcp2::Packet.decode_version_cid(Bytes[0x40, 1], 1).should_not(be_nil)
+    expect_raises(ArgumentError) { Ngtcp2::Packet.write_version_negotiation(dest, short) }
+  end
 
-      # DCID (no length field in short header, uses connection-negotiated length)
-      dcid.each_with_index { |byte, i| packet[offset + i] = byte }
-      offset += dcid.size
-
-      # Packet number (1 byte)
-      packet[offset] = 0x00_u8
-      offset += 1
-
-      # Decode it with DCID length
-      result = Ngtcp2::Packet.decode_header_short(packet[0, offset], dcid.size)
-
-      result.should_not be_nil
-      if r = result
-        hd, consumed = r
-        # Just verify it decoded without error
-        hd.should be_a(Ngtcp2::Packet::Header)
-        consumed.should be > 0
-      end
+  it "writes stateless resets smaller than their trigger" do
+    token = Ngtcp2::StatelessResetToken.random
+    dest = Bytes.new(100)
+    {1200 => 42, 43 => 42, 42 => 41, 22 => 21, 21 => 0, 0 => 0}.each do |trigger, expected|
+      size = Ngtcp2::Packet.write_stateless_reset(dest, token, trigger)
+      size.should eq expected
+      next if size == 0
+      dest[size - 16, 16].should eq token.bytes
+      # Looks like a short header packet.
+      (dest[0] & 0xc0).should eq 0x40
     end
+  end
+
+  describe "address validation with Retry" do
+    it "completes, and is authenticated" do
+      secret = Ngtcp2::TokenSecret.random
+      path = Ngtcp2::Path.new(CLIENT, Pair::SERVER_ADDRESS)
+      back = Ngtcp2::Path.new(Pair::SERVER_ADDRESS, CLIENT)
+      client = Ngtcp2::Connection.client(tls: Fixtures.client_tls, server_name: "server.example", path: path, transport_params: Fixtures.params)
+      buffer, reply = Bytes.new(1452), Bytes.new(1452)
+      first = Ngtcp2::Packet.accept(buffer[0, client.write_packet(buffer).size]).should_not(be_nil)
+      first.token.should be_empty
+
+      retry_scid = Ngtcp2::ConnectionID.random(18)
+      token = secret.retry_token(first.version, CLIENT, retry_scid, first.dcid)
+      expect_raises(ArgumentError, "new connection ID") { Ngtcp2::Packet.write_retry(reply, first, first.dcid, token) }
+      expect_raises(ArgumentError, "needs a token") { Ngtcp2::Packet.write_retry(reply, first, retry_scid, Bytes.empty) }
+      size = Ngtcp2::Packet.write_retry(reply, first, retry_scid, token)
+      header = Ngtcp2::Packet.decode_long(reply[0, size]).should_not(be_nil)
+      {header.type, header.scid}.should eq({Ngtcp2::PacketType::Retry, retry_scid})
+      client.read_packet(path, reply[0, size])
+      client.after_retry?.should be_true
+
+      size = client.write_packet(buffer).size
+      second = Ngtcp2::Packet.accept(buffer[0, size]).should_not(be_nil)
+      second.dcid.should eq retry_scid
+      second.token.should eq token
+      original = secret.verify_retry_token(second.token, second.version, CLIENT, second.dcid)
+      original.should eq first.dcid
+      server = Ngtcp2::Connection.server(tls: Fixtures.server_tls, header: second, path: back, transport_params: Fixtures.params,
+        retry_original_dcid: original)
+      server.read_packet(back, buffer[0, size])
+      10.times do
+        while (result = client.write_packet(buffer)).packet?
+          server.read_packet(back, buffer[0, result.size])
+        end
+        while (result = server.write_packet(buffer)).packet?
+          client.read_packet(path, buffer[0, result.size])
+        end
+        break if server.handshake_completed?
+      end
+      server.handshake_completed?.should be_true
+      client.remote_transport_params.should_not(be_nil).retry_source_connection_id.should eq retry_scid
+      client.destroy
+      server.destroy
+    end
+
+    it "refuses connections" do
+      path = Ngtcp2::Path.new(CLIENT, Pair::SERVER_ADDRESS)
+      client = Ngtcp2::Connection.client(tls: Fixtures.client_tls, server_name: "server.example", path: path)
+      buffer, reply = Bytes.new(1452), Bytes.new(1452)
+      header = Ngtcp2::Packet.accept(buffer[0, client.write_packet(buffer).size]).should_not(be_nil)
+      size = Ngtcp2::Packet.write_connection_close(reply, header, :invalid_token, "stale")
+      expect_raises(Ngtcp2::DrainingError) { client.read_packet(path, reply[0, size]) }
+      close = client.remote_close.should_not(be_nil)
+      {close.transport_error, close.reason_string}.should eq({Ngtcp2::TransportErrorCode::InvalidToken, "stale"})
+      client.destroy
+    end
+  end
+
+  it "lifts the amplification limit for validated addresses" do
+    {false, true}.each do |validated|
+      # The server repeats its flight because nothing is acknowledged.
+      params = Fixtures.params
+      params.max_idle_timeout = nil
+      token = Ngtcp2::TokenSecret.random.address_token(Pair::CLIENT_ADDRESS)
+      pair = Pair.new(address_validated: validated, token: token, client_params: params, server_params: params)
+      pair.transmit(from_client: true)
+      pair.drop = ->(_from_client : Bool, _data : Bytes) { true }
+      10.times do
+        pair.transmit(from_client: false)
+        # There is nothing to wait for when the server may not send.
+        break unless expiry = pair.server.expiry
+        pair.now = expiry
+        pair.server.handle_expiry(pair.now)
+      end
+      stats = pair.server.stats
+      (stats.bytes_sent > 3 * stats.bytes_received).should eq validated
+      pair.destroy
+    end
+  end
+
+  it "needs a token to treat an address as validated" do
+    pair = Pair.new(address_validated: true)
+    expect_raises(ArgumentError, "Only a token in the header can validate the client's address") do
+      pair.transmit(from_client: true)
+    end
+    pair.destroy
   end
 end
