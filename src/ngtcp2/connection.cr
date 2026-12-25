@@ -50,6 +50,10 @@ module Ngtcp2
   # at a known time. After it every method raises `DestroyedError`, except
   # `#destroy`, `#destroyed?`, `#stateless_reset?` and `#local_close`.
   class Connection
+    # The longest token that `.client` accepts, and `Callbacks#on_new_token`
+    # reports. It has to fit into the first packet, with the TLS handshake.
+    MAX_TOKEN_SIZE = 512
+
     getter? server : Bool
     # :nodoc:
     getter tls : TLS
@@ -77,6 +81,8 @@ module Ngtcp2
     @packet_path = LibNgtcp2::PathStorage.new
     @send_path : Path
     @early_data_offered = false
+    # See `ServerTLS#choose_host`.
+    protected setter session_context = Bytes.empty
 
     # Creates the client side of a connection. The first call of `#write_packet`
     # or `#write_stream` starts the handshake.
@@ -143,7 +149,7 @@ module Ngtcp2
 
       connection = new(tls, true, nil, path, callbacks, reset_secret, timestamp)
       connection.setup do |native|
-        tls.configure(native.ssl, transport_params, header.version)
+        connection.session_context = tls.configure(native.ssl, transport_params, header.version)
 
         params = transport_params.to_native
         params.original_dcid = (retry_original_dcid || header.dcid).to_native
@@ -178,7 +184,7 @@ module Ngtcp2
       if transport_params.stateless_reset_token || transport_params.preferred_address
         raise ArgumentError.new("Clients cannot send a stateless reset token or a preferred address")
       end
-      raise ArgumentError.new("Token too long: #{token.size} bytes") if token.size > 512
+      raise ArgumentError.new("Token too long: #{token.size} bytes") if token.size > MAX_TOKEN_SIZE
     end
 
     private def self.check_server(header, scid, transport_params) : Nil
@@ -343,6 +349,14 @@ module Ngtcp2
       when ErrorCode::Crypto.value, ErrorCode::CallbackFailure.value
         # A failed callback without an exception is one of libngtcp2_crypto.
         raise crypto_error
+      when ErrorCode::RequiredTransportParam.value
+        # One is missing if they were being processed. If the server sent none at
+        # all, that is noticed later. `TLSCallbacks.client_hello` checks clients.
+        if server? || LibOpenSSLExt.get_state(@native.ssl) == LibOpenSSLExt::ST_CR_ENCRYPTED_EXTENSIONS
+          raise LibraryError.for(status)
+        end
+        LibOpenSSLExt.err_clear_error
+        fail_without_transport_params
       else
         raise LibraryError.for(status)
       end

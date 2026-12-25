@@ -20,15 +20,24 @@ module Ngtcp2
 
     TLSEXT_ERR_OK          = 0
     TLSEXT_ERR_ALERT_FATAL = 2
+    TLSEXT_ERR_NOACK       = 3
 
     SENT_SHUTDOWN     = 1
     RECEIVED_SHUTDOWN = 2
 
-    CLIENT_HELLO_SUCCESS       =   1
-    CLIENT_HELLO_ERROR         =   0
-    TLSEXT_TYPE_ALPN           =  16
-    AD_BAD_CERTIFICATE         =  42
-    AD_NO_APPLICATION_PROTOCOL = 120
+    CLIENT_HELLO_SUCCESS                  =   1
+    CLIENT_HELLO_ERROR                    =   0
+    TLSEXT_TYPE_SERVER_NAME               =   0
+    TLSEXT_TYPE_ALPN                      =  16
+    TLSEXT_TYPE_QUIC_TRANSPORT_PARAMETERS =  57
+    AD_BAD_CERTIFICATE                    =  42
+    AD_INTERNAL_ERROR                     =  80
+    AD_MISSING_EXTENSION                  = 109
+    AD_NO_APPLICATION_PROTOCOL            = 120
+
+    EX_INDEX_SSL = 0
+
+    ST_CR_ENCRYPTED_EXTENSIONS = 42
 
     EARLY_DATA_ACCEPTED = 2
 
@@ -38,16 +47,30 @@ module Ngtcp2
     type Session = Void
     type PKey = Void
     type ASN1Time = Void
+    type CertificateStack = Void
+    type Stack = Void
+    type ExNew = Void
+    type ExDup = Void
+    type ExFree = Void
+    type VerifyCallback = Void*
 
+    alias HandshakeState = LibC::UInt
     alias ClientHello = LibSSL::SSL, LibC::Int*, Void* -> LibC::Int
     alias NewSession = LibSSL::SSL, Session* -> LibC::Int
 
     fun version_num = OpenSSL_version_num : LibC::ULong
 
     fun ctx_sess_set_new_cb = SSL_CTX_sess_set_new_cb(ctx : LibSSL::SSLContext, cb : NewSession)
-    fun ctx_set_max_early_data = SSL_CTX_set_max_early_data(ctx : LibSSL::SSLContext, max_early_data : UInt32) : LibC::Int
+    fun ctx_get0_param = SSL_CTX_get0_param(ctx : LibSSL::SSLContext) : LibCrypto::X509VerifyParam
 
     fun set_quic_tls_early_data_enabled = SSL_set_quic_tls_early_data_enabled(ssl : LibSSL::SSL, enabled : LibC::Int) : LibC::Int
+    fun set_max_early_data = SSL_set_max_early_data(s : LibSSL::SSL, max_early_data : UInt32) : LibC::Int
+    # Unlike most of OpenSSL, returns 0 on success.
+    fun set_alpn_protos = SSL_set_alpn_protos(ssl : LibSSL::SSL, protos : UInt8*, protos_len : LibC::UInt) : LibC::Int
+    fun set_verify = SSL_set_verify(s : LibSSL::SSL, mode : LibC::Int, callback : VerifyCallback)
+    fun set1_param = SSL_set1_param(ssl : LibSSL::SSL, vpm : LibCrypto::X509VerifyParam) : LibC::Int
+    fun get_ssl_ctx = SSL_get_SSL_CTX(ssl : LibSSL::SSL) : LibSSL::SSLContext
+    fun get_ex_new_index = CRYPTO_get_ex_new_index(class_index : LibC::Int, argl : LibC::Long, argp : Void*, new_func : ExNew*, dup_func : ExDup*, free_func : ExFree*) : LibC::Int
     fun set_ex_data = SSL_set_ex_data(ssl : LibSSL::SSL, idx : LibC::Int, data : Void*) : LibC::Int
     fun get_ex_data = SSL_get_ex_data(ssl : LibSSL::SSL, idx : LibC::Int) : Void*
     fun set_connect_state = SSL_set_connect_state(ssl : LibSSL::SSL)
@@ -55,6 +78,7 @@ module Ngtcp2
     fun set_hostflags = SSL_set_hostflags(ssl : LibSSL::SSL, flags : LibC::UInt)
     fun get_verify_result = SSL_get_verify_result(ssl : LibSSL::SSL) : LibC::Long
     fun get_early_data_status = SSL_get_early_data_status(ssl : LibSSL::SSL) : LibC::Int
+    fun get_state = SSL_get_state(ssl : LibSSL::SSL) : HandshakeState
     fun session_reused = SSL_session_reused(ssl : LibSSL::SSL) : LibC::Int
     fun set_session = SSL_set_session(ssl : LibSSL::SSL, session : Session*) : LibC::Int
     fun set_session_id_context = SSL_set_session_id_context(ssl : LibSSL::SSL, sid_ctx : UInt8*, sid_ctx_len : LibC::UInt) : LibC::Int
@@ -68,6 +92,10 @@ module Ngtcp2
     fun x509_store_ctx_get_ex_data = X509_STORE_CTX_get_ex_data(ctx : LibCrypto::X509_STORE_CTX, idx : LibC::Int) : Void*
     fun x509_store_ctx_get0_cert = X509_STORE_CTX_get0_cert(ctx : LibCrypto::X509_STORE_CTX) : LibCrypto::X509
     fun x509_store_ctx_set_error = X509_STORE_CTX_set_error(ctx : LibCrypto::X509_STORE_CTX, error : LibC::Int)
+    fun x509_store_get1_all_certs = X509_STORE_get1_all_certs(xs : LibCrypto::X509_STORE) : CertificateStack*
+    fun x509_verify_param_get_flags = X509_VERIFY_PARAM_get_flags(param : LibCrypto::X509VerifyParam) : LibC::ULong
+    fun x509_verify_param_get_depth = X509_VERIFY_PARAM_get_depth(param : LibCrypto::X509VerifyParam) : LibC::Int
+    fun sk_pop = OPENSSL_sk_pop(st : Stack*) : Void*
     fun x509_verify_cert_error_string = X509_verify_cert_error_string(n : LibC::Long) : LibC::Char*
     fun i2d_x509 = i2d_X509(x : LibCrypto::X509, out : UInt8**) : LibC::Int
     fun d2i_x509 = d2i_X509(x : LibCrypto::X509*, in : UInt8**, len : LibC::Long) : LibCrypto::X509

@@ -15,9 +15,19 @@ module Ngtcp2
   # are turned away with the alert `no_application_protocol`.
   #
   # To verify client certificates set the verify mode and the authorities of the
-  # context. To choose a certificate by server name, make a `ServerTLS` of every
-  # context with the same *alpn*, and return the contexts from the
-  # `OpenSSL::SSL::Context::Server#on_server_name` hook of the main one.
+  # context.
+  #
+  # *hosts* are the contexts for clients that ask for a certain name, which can be
+  # a wildcard like `"*.example.com"`. They get its certificate, and have to meet
+  # its verify mode with its authorities, not those of the main context. A session
+  # can only be resumed with the name it was made for.
+  #
+  # ```
+  # main = OpenSSL::SSL::Context::Server.new
+  # members = OpenSSL::SSL::Context::Server.new
+  # members.verify_mode = OpenSSL::SSL::VerifyMode::PEER | OpenSSL::SSL::VerifyMode::FAIL_IF_NO_PEER_CERT
+  # tls = Ngtcp2::ServerTLS.new(main, alpn: {"h3"}, hosts: {"members.example.com" => members})
+  # ```
   #
   # With *early_data* clients that resume a session can send data before the
   # handshake is complete (0-RTT). An attacker can replay such data. OpenSSL
@@ -28,34 +38,103 @@ module Ngtcp2
   class ServerTLS < TLS
     getter? early_data : Bool
 
-    def initialize(context : OpenSSL::SSL::Context::Server, *, alpn : Enumerable(String), @early_data : Bool = false)
+    @hosts = {} of String => OpenSSL::SSL::Context::Server
+    # Makes sessions of hosts useless to other servers with the same context,
+    # because they can have another idea of what clients of the host must present.
+    @hosts_id : Bytes = Random::Secure.random_bytes(16)
+
+    # Raises `ArgumentError` if a name in *hosts* is not a DNS name.
+    def initialize(context : OpenSSL::SSL::Context::Server, *, alpn : Enumerable(String), @early_data : Bool = false,
+                   hosts : Hash(String, OpenSSL::SSL::Context::Server)? = nil)
       super(context, alpn)
+      hosts.try &.each do |name, host|
+        @hosts[ServerTLS.normalize_host(name)] = host
+        install_callbacks(host)
+      end
+      install_callbacks(context)
+    end
+
+    private def install_callbacks(context : OpenSSL::SSL::Context) : Nil
       LibOpenSSLExt.ctx_set_client_hello_cb(context, ->TLSCallbacks.client_hello(LibSSL::SSL, LibC::Int*, Void*), nil)
-      LibSSL.ssl_ctx_set_alpn_select_cb(context, ->TLSCallbacks.select_alpn(LibSSL::SSL, UInt8**, UInt8*, UInt8*, LibC::Int, Void*), nil)
-      # QUIC limits early data by flow control instead (RFC 9001 section 4.6.1).
-      LibOpenSSLExt.ctx_set_max_early_data(context, @early_data ? UInt32::MAX : 0_u32)
+      LibSSL.ssl_ctx_set_alpn_select_cb(context, ->TLSCallbacks.select_alpn(LibSSL::SSL, UInt8**, UInt8*, UInt8*, LibC::Int, Void*), context.@alpn_protocol)
+    end
+
+    # :nodoc:
+    def self.normalize_host(name : String) : String
+      normalized = name.starts_with?("*.") ? normalize?(name[2..]).try { |rest| "*.#{rest}" } : normalize?(name)
+      normalized || raise ArgumentError.new("Invalid host name: #{name.inspect}")
     end
 
     # :nodoc:
     #
-    # Sessions can only be resumed in the same session ID context, so that
-    # clients never act on transport parameters that are out of date.
-    def configure(ssl : LibSSL::SSL, params : TransportParams, version : UInt32) : Nil
+    # Returns the name in *data*, the server_name extension (RFC 6066 section 3).
+    # OpenSSL rejects malformed ones later.
+    def self.requested_name(data : Bytes) : String?
+      return if data.size < 5 || data[2] != 0
+      size = IO::ByteFormat::BigEndian.decode(UInt16, data[3, 2])
+      return if data.size < 5 + size
+      String.new(data[5, size]).scrub.downcase.rchop('.')
+    end
+
+    # :nodoc:
+    def configure(ssl : LibSSL::SSL, params : TransportParams, version : UInt32) : Bytes
       LibOpenSSLExt.set_accept_state(ssl)
-      context = IO::Memory.new
-      context.write_bytes(version, IO::ByteFormat::BigEndian)
-      params.write_early_data_context(context)
-      @alpn.each { |protocol| context << protocol << '\0' }
-      digest = Digest::SHA256.digest(context.to_slice)
-      unless LibOpenSSLExt.set_session_id_context(ssl, digest, digest.size) == 1
-        TLS.openssl_error("Setting the session ID context failed")
-      end
+      require_tls13(ssl)
+      # Somebody else may have set the protocols of the context since.
+      install_callbacks(@context)
       unless LibNgtcp2Crypto.ossl_configure_server_session(ssl) == 0
         TLS.openssl_error("Preparing the SSL object for QUIC failed")
       end
-      return unless @early_data
-      unless LibOpenSSLExt.set_quic_tls_early_data_enabled(ssl, 1) == 1
+      # QUIC limits early data by flow control instead (RFC 9001 section 4.6.1).
+      LibOpenSSLExt.set_max_early_data(ssl, @early_data ? UInt32::MAX : 0_u32)
+      if @early_data && LibOpenSSLExt.set_quic_tls_early_data_enabled(ssl, 1) != 1
         TLS.openssl_error("Enabling early data failed")
+      end
+
+      session_context = IO::Memory.new
+      session_context.write_bytes(version, IO::ByteFormat::BigEndian)
+      params.write_early_data_context(session_context)
+      @alpn.each { |protocol| session_context << protocol << '\0' }
+      session_context.to_slice
+    end
+
+    # :nodoc:
+    #
+    # Switches to the context for *name*, which the client asked for.
+    #
+    # Sessions can only be resumed in the same session ID context. Its first part
+    # is *session_context*, so that clients never act on transport parameters that
+    # are out of date. OpenSSL does not verify the client again when resuming, so
+    # the name is another part: a client could take a session of a host that does
+    # not verify clients to one that does.
+    def choose_host(ssl : LibSSL::SSL, name : String?, session_context : Bytes) : Nil
+      digest = Digest::SHA256.new
+      digest << session_context << (name ? "\1#{name}\0" : "\0")
+      if name && (host = host_context(name))
+        LibSSL.ssl_set_ssl_ctx(ssl, host)
+        digest << @hosts_id
+      end
+      id = digest.final
+      unless LibOpenSSLExt.set_session_id_context(ssl, id, id.size) == 1
+        TLS.openssl_error("Setting the session ID context failed")
+      end
+    end
+
+    private def host_context(name : String) : OpenSSL::SSL::Context::Server?
+      @hosts[name]? || name.index('.').try { |dot| @hosts["*#{name[dot..]}"]? }
+    end
+
+    # :nodoc:
+    #
+    # Verifies clients as the present context of *ssl* wants, which is that of a
+    # host, or was chosen by an `OpenSSL::SSL::Context::Server#on_server_name`
+    # hook. OpenSSL takes over the certificate and the authorities by itself.
+    def adopt_context(ssl : LibSSL::SSL) : Nil
+      context = LibOpenSSLExt.get_ssl_ctx(ssl)
+      return if context == @context.to_unsafe
+      LibOpenSSLExt.set_verify(ssl, LibSSL.ssl_ctx_get_verify_mode(context), nil)
+      unless LibOpenSSLExt.set1_param(ssl, LibOpenSSLExt.ctx_get0_param(context)) == 1
+        TLS.openssl_error("Verifying the client like the host failed")
       end
     end
 

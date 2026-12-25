@@ -23,7 +23,10 @@ module Ngtcp2
       ref.conn_ref = conn_ref
       @ref.value = ref
 
-      LibOpenSSLExt.set_ex_data(@ssl, 0, @ref.as(Void*))
+      # libngtcp2_crypto looks for it in the first place, and this shard in the other.
+      {0, TLSCallbacks::INDEX}.each do |index|
+        TLS.openssl_error("Storing the connection failed") unless LibOpenSSLExt.set_ex_data(@ssl, index, @ref.as(Void*)) == 1
+      end
       status = LibNgtcp2Crypto.ossl_ctx_new(pointerof(@ossl), @ssl)
       raise LibraryError.for(status) unless status == 0
     end
@@ -57,6 +60,7 @@ module Ngtcp2
       return if @ref.null?
       # Freeing the SSL object must not find a connection that is gone.
       LibOpenSSLExt.set_ex_data(@ssl, 0, nil)
+      LibOpenSSLExt.set_ex_data(@ssl, TLSCallbacks::INDEX, nil)
       LibNgtcp2.conn_del(@conn) unless @conn.null?
       LibNgtcp2Crypto.ossl_ctx_del(@ossl) unless @ossl.null?
       # QUIC closes connections without telling OpenSSL, which would then forget

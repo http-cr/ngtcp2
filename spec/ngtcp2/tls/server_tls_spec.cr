@@ -25,9 +25,8 @@ describe Ngtcp2::ServerTLS do
   end
 
   it "turns away clients that offer no protocols" do
-    tls = Fixtures.client_tls
-    LibSSL.ssl_ctx_set_alpn_protos(tls.context, Pointer(UInt8).null, 0).should eq 0
-    pair = Pair.new(client_tls: tls)
+    pair = Pair.new
+    Ngtcp2::LibOpenSSLExt.set_alpn_protos(pair.client.@native.ssl, nil, 0).should eq 0
     expect_raises(Ngtcp2::CryptoError) { pair.handshake }.alert.should eq 120
     # Before the server sent anything.
     pair.server.stats.packets_sent.should eq 0

@@ -26,7 +26,8 @@ dependencies:
     version: ~> 1.0
 ```
 
-Requires Crystal 1.19 or later, Linux or macOS.
+Requires Crystal 1.22.1 or later, Linux or macOS. In earlier versions, bugs of the
+standard library can hang programs with several threads.
 
 `shards install` runs `scripts/build-ngtcp2.sh`, which needs `pkg-config` and a C
 compiler. It picks one of these, in this order:
@@ -237,6 +238,20 @@ tls = Ngtcp2::ClientTLS.new(alpn: {"h3"}, verifier: ->(certificate : Ngtcp2::Cer
 
 Set the context's `verify_mode` to `NONE` to trust anyone. Both also allow
 connections without a `server_name`.
+
+A server has one certificate for all clients, unless `Ngtcp2::ServerTLS` gets
+others for some names. Clients that ask for these names also have to meet the
+verify mode of their context:
+
+```crystal
+context = OpenSSL::SSL::Context::Server.new
+members = OpenSSL::SSL::Context::Server.new
+members.verify_mode = OpenSSL::SSL::VerifyMode::PEER | OpenSSL::SSL::VerifyMode::FAIL_IF_NO_PEER_CERT
+tls = Ngtcp2::ServerTLS.new(context, alpn: {"h3"}, hosts: {"members.example.com" => members})
+```
+
+Contexts can be shared with TLS over TCP: protocols, versions and verifiers for QUIC
+are set per connection.
 
 ## Rules
 

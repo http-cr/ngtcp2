@@ -53,6 +53,19 @@ module Ngtcp2
     end
 
     # :nodoc:
+    #
+    # RFC 9001 section 8.2. OpenSSL does not mind if transport parameters are
+    # missing.
+    def fail_without_transport_params : NoReturn
+      raise CryptoError.new(LibOpenSSLExt::AD_MISSING_EXTENSION.to_u8, "missing extension: quic_transport_parameters")
+    end
+
+    # :nodoc:
+    def choose_host(ssl : LibSSL::SSL, name : String?) : Nil
+      @tls.as(ServerTLS).choose_host(ssl, name, @session_context)
+    end
+
+    # :nodoc:
     def complete_handshake(conn : LibNgtcp2::Conn*) : Nil
       # RFC 9001 section 8.1. OpenSSL does not mind a server that ignores ALPN.
       unless alpn.try &.in?(@tls.alpn)
@@ -78,9 +91,9 @@ module Ngtcp2
       pointer = der.to_unsafe
       LibOpenSSLExt.i2d_session(session, pointerof(pointer))
 
-      verified = @tls.as(ClientTLS).verify_peer?
+      tls = @tls.as(ClientTLS)
       early_data = LibOpenSSLExt.session_get_max_early_data(session) > 0
-      callback.call(self, SessionTicket.new(@server_name, alpn, version, verified, early_data, params[0, size], der))
+      callback.call(self, SessionTicket.new(@server_name, alpn, version, tls.verify_peer?, early_data, params[0, size], der, tls.trust))
     end
 
     private def crypto_error : CryptoError

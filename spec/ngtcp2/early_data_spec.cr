@@ -145,7 +145,29 @@ describe "session resumption" do
   end
 end
 
+# Contexts of clients that verify differently from `Fixtures.client_context`.
+private def other_contexts
+  more = Fixtures.client_context
+  more.ca_certificates = "#{Fixtures::DIRECTORY}/server.crt"
+  flags = Fixtures.client_context
+  flags.add_x509_verify_flags(OpenSSL::SSL::X509VerifyFlags::X509_STRICT)
+  {"other authorities" => OpenSSL::SSL::Context::Client.new, "more authorities" => more, "other flags" => flags}
+end
+
 describe Ngtcp2::SessionTicket do
+  other_contexts.each do |difference, context|
+    it "is only for clients that trust the same: #{difference}" do
+      ticket = ticket_from(Fixtures.server_tls)
+      Pair.new(ticket: ticket, client_tls: Fixtures.client_tls).destroy
+      tls = Ngtcp2::ClientTLS.new(context, alpn: Fixtures::ALPN)
+      expect_raises(ArgumentError, "verified with other authorities") { Pair.new(ticket: ticket, client_tls: tls) }
+
+      # Whoever does not verify does not mind.
+      context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+      Pair.new(ticket: ticket, client_tls: Ngtcp2::ClientTLS.new(context, alpn: Fixtures::ALPN)).destroy
+    end
+  end
+
   it "survives serialization, and rejects anything else" do
     ticket = ticket_from(Fixtures.server_tls(early_data: true))
     bytes = ticket.to_slice
@@ -161,10 +183,11 @@ describe Ngtcp2::SessionTicket do
   end
 
   it "rejects garbage inside" do
-    ticket = Ngtcp2::SessionTicket.new("server.example", "spec", 1_u32, true, true, Bytes[1, 2, 3], Bytes[1, 2, 3])
+    trust = Fixtures.client_tls.trust
+    ticket = Ngtcp2::SessionTicket.new("server.example", "spec", 1_u32, true, true, Bytes[1, 2, 3], Bytes[1, 2, 3], trust)
     expect_raises(Ngtcp2::Error, "Invalid session ticket") { Pair.new(ticket: ticket) }
     good = ticket_from(Fixtures.server_tls(early_data: true))
-    bad = Ngtcp2::SessionTicket.new("server.example", "spec", 1_u32, true, true, Bytes[1, 2, 3], good.session)
+    bad = Ngtcp2::SessionTicket.new("server.example", "spec", 1_u32, true, true, Bytes[1, 2, 3], good.session, trust)
     expect_raises(ArgumentError, "Invalid transport parameters") { Pair.new(ticket: bad, early_data: true) }
   end
 end

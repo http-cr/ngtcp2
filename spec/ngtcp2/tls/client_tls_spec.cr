@@ -12,6 +12,15 @@ private def fail_handshake(pair : Pair) : {Ngtcp2::CryptoError, Ngtcp2::CloseInf
   {error, close}
 end
 
+private class ServerWithoutALPN < Ngtcp2::ServerTLS
+  def configure(ssl, params, version) : Bytes
+    super.tap do
+      # Ignores the extension.
+      LibSSL.ssl_ctx_set_alpn_select_cb(context, ->(_ssl : LibSSL::SSL, _out : UInt8**, _outlen : UInt8*, _in : UInt8*, _inlen : LibC::Int, _arg : Void*) { 3 }, nil)
+    end
+  end
+end
+
 private def insecure_context : OpenSSL::SSL::Context::Client
   context = OpenSSL::SSL::Context::Client.new
   context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
@@ -26,12 +35,14 @@ end
 describe Ngtcp2::ClientTLS do
   describe "server name verification" do
     {
-      "server.example"  => "server.example",
-      "SERVER.Example." => "server.example",
-      "a.wild.example"  => "a.wild.example",
-      "bücher.example"  => "xn--bcher-kva.example",
-      "127.0.0.1"       => nil,
-      "::1"             => nil,
+      "server.example"       => "server.example",
+      "SERVER.Example."      => "server.example",
+      "a.wild.example"       => "a.wild.example",
+      "bücher.example"       => "xn--bcher-kva.example",
+      "BÜCHER.Example"       => "xn--bcher-kva.example",
+      "bu\u0308cher.example" => "xn--bcher-kva.example",
+      "127.0.0.1"            => nil,
+      "::1"                  => nil,
     }.each do |name, sent|
       it "accepts #{name}" do
         Pair.open(server_name: name) do |pair|
@@ -60,6 +71,16 @@ describe Ngtcp2::ClientTLS do
 
     it "requires a name" do
       expect_raises(ArgumentError, "requires a server name") { Pair.new(server_name: nil) }
+    end
+
+    it "ignores the zone of link-local addresses" do
+      tls = Fixtures.client_tls
+      tls.normalize("fe80::1%1").should eq "fe80::1"
+      tls.normalize("fe80::1").should eq "fe80::1"
+      # Used to fail with "Invalid server address".
+      Pair.new(server_name: "fe80::1%1").destroy
+      error, _ = fail_handshake(Pair.new(server_name: "fe80::1%1"))
+      error.message.should_not(be_nil).should match(/mismatch/i)
     end
 
     it "rejects malformed names" do
@@ -120,10 +141,7 @@ describe Ngtcp2::ClientTLS do
     end
 
     it "must have been negotiated by the server" do
-      tls = Fixtures.server_tls
-      # A server that ignores the extension.
-      LibSSL.ssl_ctx_set_alpn_select_cb(tls.context, ->(_ssl : LibSSL::SSL, _out : UInt8**, _outlen : UInt8*, _in : UInt8*, _inlen : LibC::Int, _arg : Void*) { 3 }, nil)
-      error, close = fail_handshake(Pair.new(server_tls: tls))
+      error, close = fail_handshake(Pair.new(server_tls: ServerWithoutALPN.new(Fixtures.server_context, alpn: Fixtures::ALPN)))
       error.alert.should eq 120
       close.tls_alert.should eq 120
     end

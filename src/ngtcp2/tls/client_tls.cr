@@ -1,4 +1,4 @@
-require "uri/punycode"
+require "digest/sha256"
 require "./tls"
 
 module Ngtcp2
@@ -15,7 +15,8 @@ module Ngtcp2
   #
   # With a *verifier*, nothing is verified but what it verifies. It is called
   # with the server's certificate and returns whether to accept it. OpenSSL then
-  # still checks that the server has the private key. This pins a certificate:
+  # still checks that the server has the private key. The context stays as it is, so
+  # others who use it still verify what it says. This pins a certificate:
   #
   # ```
   # trusted = [Bytes.new(32)]
@@ -27,6 +28,10 @@ module Ngtcp2
   class ClientTLS < TLS
     # :nodoc:
     getter verifier : (Certificate -> Bool)?
+    # The list of protocols in the form of the TLS extension.
+    @alpn_list : Bytes
+    # Stands for everything that decides which certificates are trusted.
+    @trust : Bytes?
 
     def initialize(context : OpenSSL::SSL::Context::Client = OpenSSL::SSL::Context::Client.new,
                    *, alpn : Enumerable(String), @verifier : (Certificate -> Bool)? = nil)
@@ -37,19 +42,43 @@ module Ngtcp2
         wire.write_byte(protocol.bytesize.to_u8)
         wire << protocol
       end
-      # Unlike most of OpenSSL, returns 0 on success.
-      unless LibSSL.ssl_ctx_set_alpn_protos(context, wire.to_slice, wire.size) == 0
-        TLS.openssl_error("Setting application protocols failed")
-      end
+      @alpn_list = wire.to_slice
+      @trust = trust_of(context) unless @verifier
 
       if @verifier
-        context.verify_mode = OpenSSL::SSL::VerifyMode::PEER
         LibSSL.ssl_ctx_set_cert_verify_callback(context, ->TLSCallbacks.verify_certificate(LibCrypto::X509_STORE_CTX, Void*), nil)
       end
 
       LibSSL.ssl_ctx_ctrl(context, LibOpenSSLExt::CTRL_SET_SESS_CACHE_MODE,
         LibOpenSSLExt::SESS_CACHE_CLIENT | LibOpenSSLExt::SESS_CACHE_NO_INTERNAL, nil)
       LibOpenSSLExt.ctx_sess_set_new_cb(context, ->TLSCallbacks.new_session(LibSSL::SSL, LibOpenSSLExt::Session*))
+    end
+
+    # Hashes the authorities and the settings that OpenSSL verifies with. What it
+    # looks up later in a directory of certificates cannot be part of it.
+    private def trust_of(context : OpenSSL::SSL::Context::Client) : Bytes
+      fingerprints = [] of Bytes
+      certificates = LibOpenSSLExt.x509_store_get1_all_certs(LibSSL.ssl_ctx_get_cert_store(context)).as(LibOpenSSLExt::Stack*)
+      TLS.openssl_error("Reading the certificate authorities failed") if certificates.null?
+      until (certificate = LibOpenSSLExt.sk_pop(certificates).as(LibCrypto::X509)).null?
+        fingerprints << Certificate.from(certificate).fingerprint
+        LibCrypto.x509_free(certificate)
+      end
+      LibCrypto.sk_free(certificates)
+
+      param = LibOpenSSLExt.ctx_get0_param(context)
+      digest = Digest::SHA256.new
+      digest << "#{LibOpenSSLExt.x509_verify_param_get_flags(param)} #{LibOpenSSLExt.x509_verify_param_get_depth(param)}"
+      fingerprints.sort!.each { |fingerprint| digest << fingerprint }
+      digest.final
+    end
+
+    # :nodoc:
+    #
+    # What to remember in tickets: nothing if nothing was verified, or by a
+    # verifier, which is called again when resuming.
+    def trust : Bytes
+      (@trust if verify_peer?) || Bytes.empty
     end
 
     # Whether OpenSSL verifies the chain and the name of the certificate.
@@ -65,6 +94,12 @@ module Ngtcp2
       unless LibNgtcp2Crypto.ossl_configure_client_session(ssl) == 0
         TLS.openssl_error("Preparing the SSL object for QUIC failed")
       end
+      require_tls13(ssl)
+      # Returns 0 on success.
+      unless LibOpenSSLExt.set_alpn_protos(ssl, @alpn_list, @alpn_list.size) == 0
+        TLS.openssl_error("Setting application protocols failed")
+      end
+      LibOpenSSLExt.set_verify(ssl, OpenSSL::SSL::VerifyMode::PEER, nil) if @verifier
       return unless server_name
 
       param = LibSSL.ssl_get0_param(ssl)
@@ -91,13 +126,9 @@ module Ngtcp2
         return unless verify_peer?
         raise ArgumentError.new("Verifying the server's certificate requires a server name")
       end
-      return name if Socket::IPAddress.valid?(name)
-
-      ascii = URI::Punycode.to_ascii(name.rchop('.')).downcase
-      if ascii.empty? || ascii.bytesize > 253 || ascii.each_char.any? { |char| !char.ascii_alphanumeric? && !char.in?('-', '.', '_') }
-        raise ArgumentError.new("Invalid server name: #{name.inspect}")
-      end
-      ascii
+      # The zone of a link-local address only means something to this machine.
+      return name.partition('%')[0] if Socket::IPAddress.valid?(name)
+      TLS.normalize?(name) || raise ArgumentError.new("Invalid server name: #{name.inspect}")
     end
 
     # :nodoc:
@@ -109,6 +140,10 @@ module Ngtcp2
       raise ArgumentError.new("Session ticket is for application protocol #{ticket.alpn.inspect}") unless ticket.alpn.in?(@alpn)
       if verify_peer? && !ticket.verified?
         raise ArgumentError.new("Session ticket is from a connection whose certificate was not verified")
+      end
+      # The certificate chain is not in the ticket, so it cannot be verified again.
+      if verify_peer? && ticket.trust != trust
+        raise ArgumentError.new("Session ticket is from a connection whose certificate was verified with other authorities")
       end
 
       pointer = ticket.session.to_unsafe

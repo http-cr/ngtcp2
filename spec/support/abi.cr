@@ -3,36 +3,45 @@
 module ABI
   # The C names of the types used in the bindings.
   TYPES = {
-    "Void"                      => "void",
-    "Int32"                     => "int",
-    "Int64"                     => "int64_t",
-    "UInt8"                     => "uint8_t",
-    "UInt16"                    => "uint16_t",
-    "UInt32"                    => "uint32_t",
-    "UInt64"                    => "uint64_t",
-    "LibC::Char"                => "char",
-    "LibC::Int"                 => "int",
-    "LibC::UInt"                => "unsigned int",
-    "LibC::Long"                => "long",
-    "LibC::ULong"               => "unsigned long",
-    "LibC::SizeT"               => "size_t",
-    "LibC::SSizeT"              => "ngtcp2_ssize",
-    "LibC::SocklenT"            => "ngtcp2_socklen",
-    "LibC::Sockaddr"            => "ngtcp2_sockaddr",
-    "LibC::Tm"                  => "struct tm",
-    "LibSSL::SSL"               => "SSL *",
-    "LibSSL::SSLContext"        => "SSL_CTX *",
-    "LibCrypto::X509"           => "X509 *",
-    "LibCrypto::X509_STORE_CTX" => "X509_STORE_CTX *",
-    "Conn"                      => "ngtcp2_conn",
-    "Mem"                       => "ngtcp2_mem",
-    "OsslCtx"                   => "ngtcp2_crypto_ossl_ctx",
-    "Session"                   => "SSL_SESSION",
-    "ASN1Time"                  => "ASN1_TIME",
-    "PKey"                      => "EVP_PKEY",
-    "EncryptionLevel"           => "ngtcp2_encryption_level",
-    "PathValidationResult"      => "ngtcp2_path_validation_result",
-    "ConnectionIDStatus"        => "ngtcp2_connection_id_status_type",
+    "Void"                       => "void",
+    "Int32"                      => "int",
+    "Int64"                      => "int64_t",
+    "UInt8"                      => "uint8_t",
+    "UInt16"                     => "uint16_t",
+    "UInt32"                     => "uint32_t",
+    "UInt64"                     => "uint64_t",
+    "LibC::Char"                 => "char",
+    "LibC::Int"                  => "int",
+    "LibC::UInt"                 => "unsigned int",
+    "LibC::Long"                 => "long",
+    "LibC::ULong"                => "unsigned long",
+    "LibC::SizeT"                => "size_t",
+    "LibC::SSizeT"               => "ngtcp2_ssize",
+    "LibC::SocklenT"             => "ngtcp2_socklen",
+    "LibC::Sockaddr"             => "ngtcp2_sockaddr",
+    "LibC::Tm"                   => "struct tm",
+    "LibSSL::SSL"                => "SSL *",
+    "LibSSL::SSLContext"         => "SSL_CTX *",
+    "LibCrypto::X509"            => "X509 *",
+    "LibCrypto::X509_STORE"      => "X509_STORE *",
+    "LibCrypto::X509VerifyParam" => "X509_VERIFY_PARAM *",
+    "CertificateStack"           => "STACK_OF(X509)",
+    "Stack"                      => "OPENSSL_STACK",
+    "ExNew"                      => "CRYPTO_EX_new",
+    "ExDup"                      => "CRYPTO_EX_dup",
+    "ExFree"                     => "CRYPTO_EX_free",
+    "HandshakeState"             => "OSSL_HANDSHAKE_STATE",
+    "VerifyCallback"             => "SSL_verify_cb",
+    "LibCrypto::X509_STORE_CTX"  => "X509_STORE_CTX *",
+    "Conn"                       => "ngtcp2_conn",
+    "Mem"                        => "ngtcp2_mem",
+    "OsslCtx"                    => "ngtcp2_crypto_ossl_ctx",
+    "Session"                    => "SSL_SESSION",
+    "ASN1Time"                   => "ASN1_TIME",
+    "PKey"                       => "EVP_PKEY",
+    "EncryptionLevel"            => "ngtcp2_encryption_level",
+    "PathValidationResult"       => "ngtcp2_path_validation_result",
+    "ConnectionIDStatus"         => "ngtcp2_connection_id_status_type",
   }
 
   STRUCTS = {
@@ -56,7 +65,7 @@ module ABI
     "PktInfo"            => "ngtcp2_pkt_info",
     "PktStatelessReset2" => "ngtcp2_pkt_stateless_reset2",
     "ConnInfo"           => "ngtcp2_conn_info",
-    "CidToken3"          => "ngtcp2_cid_token3",
+    "CidToken2"          => "ngtcp2_cid_token2",
     "CryptoAead"         => "ngtcp2_crypto_aead",
     "CryptoCipher"       => "ngtcp2_crypto_cipher",
     "CryptoAeadCtx"      => "ngtcp2_crypto_aead_ctx",
@@ -69,28 +78,39 @@ module ABI
   PADDING = {"PktInfo.alignment"}
 
   OPENSSL_CONSTANTS = {
-    "CTRL_SET_TLSEXT_HOSTNAME"        => "SSL_CTRL_SET_TLSEXT_HOSTNAME",
-    "CTRL_SET_SESS_CACHE_MODE"        => "SSL_CTRL_SET_SESS_CACHE_MODE",
-    "CTRL_SET_MIN_PROTO_VERSION"      => "SSL_CTRL_SET_MIN_PROTO_VERSION",
-    "TLS1_3_VERSION"                  => "TLS1_3_VERSION",
-    "SESS_CACHE_CLIENT"               => "SSL_SESS_CACHE_CLIENT",
-    "SESS_CACHE_NO_INTERNAL"          => "SSL_SESS_CACHE_NO_INTERNAL",
-    "TLSEXT_ERR_OK"                   => "SSL_TLSEXT_ERR_OK",
-    "TLSEXT_ERR_ALERT_FATAL"          => "SSL_TLSEXT_ERR_ALERT_FATAL",
-    "SENT_SHUTDOWN"                   => "SSL_SENT_SHUTDOWN",
-    "RECEIVED_SHUTDOWN"               => "SSL_RECEIVED_SHUTDOWN",
-    "CLIENT_HELLO_SUCCESS"            => "SSL_CLIENT_HELLO_SUCCESS",
-    "CLIENT_HELLO_ERROR"              => "SSL_CLIENT_HELLO_ERROR",
-    "TLSEXT_TYPE_ALPN"                => "TLSEXT_TYPE_application_layer_protocol_negotiation",
-    "AD_BAD_CERTIFICATE"              => "SSL_AD_BAD_CERTIFICATE",
-    "AD_NO_APPLICATION_PROTOCOL"      => "SSL_AD_NO_APPLICATION_PROTOCOL",
-    "EARLY_DATA_ACCEPTED"             => "SSL_EARLY_DATA_ACCEPTED",
-    "V_ERR_CERT_REJECTED"             => "X509_V_ERR_CERT_REJECTED",
-    "CHECK_FLAG_NO_PARTIAL_WILDCARDS" => "X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS",
+    "CTRL_SET_TLSEXT_HOSTNAME"              => "SSL_CTRL_SET_TLSEXT_HOSTNAME",
+    "CTRL_SET_SESS_CACHE_MODE"              => "SSL_CTRL_SET_SESS_CACHE_MODE",
+    "CTRL_SET_MIN_PROTO_VERSION"            => "SSL_CTRL_SET_MIN_PROTO_VERSION",
+    "TLS1_3_VERSION"                        => "TLS1_3_VERSION",
+    "SESS_CACHE_CLIENT"                     => "SSL_SESS_CACHE_CLIENT",
+    "SESS_CACHE_NO_INTERNAL"                => "SSL_SESS_CACHE_NO_INTERNAL",
+    "TLSEXT_ERR_OK"                         => "SSL_TLSEXT_ERR_OK",
+    "TLSEXT_ERR_ALERT_FATAL"                => "SSL_TLSEXT_ERR_ALERT_FATAL",
+    "TLSEXT_ERR_NOACK"                      => "SSL_TLSEXT_ERR_NOACK",
+    "ST_CR_ENCRYPTED_EXTENSIONS"            => "TLS_ST_CR_ENCRYPTED_EXTENSIONS",
+    "EX_INDEX_SSL"                          => "CRYPTO_EX_INDEX_SSL",
+    "TLSEXT_TYPE_SERVER_NAME"               => "TLSEXT_TYPE_server_name",
+    "TLSEXT_TYPE_QUIC_TRANSPORT_PARAMETERS" => "TLSEXT_TYPE_quic_transport_parameters",
+    "AD_INTERNAL_ERROR"                     => "SSL_AD_INTERNAL_ERROR",
+    "AD_MISSING_EXTENSION"                  => "SSL_AD_MISSING_EXTENSION",
+    "SENT_SHUTDOWN"                         => "SSL_SENT_SHUTDOWN",
+    "RECEIVED_SHUTDOWN"                     => "SSL_RECEIVED_SHUTDOWN",
+    "CLIENT_HELLO_SUCCESS"                  => "SSL_CLIENT_HELLO_SUCCESS",
+    "CLIENT_HELLO_ERROR"                    => "SSL_CLIENT_HELLO_ERROR",
+    "TLSEXT_TYPE_ALPN"                      => "TLSEXT_TYPE_application_layer_protocol_negotiation",
+    "AD_BAD_CERTIFICATE"                    => "SSL_AD_BAD_CERTIFICATE",
+    "AD_NO_APPLICATION_PROTOCOL"            => "SSL_AD_NO_APPLICATION_PROTOCOL",
+    "EARLY_DATA_ACCEPTED"                   => "SSL_EARLY_DATA_ACCEPTED",
+    "V_ERR_CERT_REJECTED"                   => "X509_V_ERR_CERT_REJECTED",
+    "CHECK_FLAG_NO_PARTIAL_WILDCARDS"       => "X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS",
   }
 
   # Codes that ngtcp2 does not name.
   UNNAMED = {"InvalidToken", "CryptoBufferExceeded", "NoViablePath"}
+
+  # The versions of ngtcp2 that introduced a member, if not all supported ones have
+  # it.
+  SINCE = {"ExcessiveLoad" => 0x011b00}
 
   ENUMS = {
     "EncryptionLevel"      => {"ngtcp2_encryption_level", "NGTCP2_ENCRYPTION_LEVEL_"},
@@ -225,7 +245,7 @@ module ABI
         Ngtcp2::{{ name.id }}.each do |member|
           next if UNNAMED.includes?(member.to_s)
           c_name = MEMBERS[member.to_s]? || member.to_s.gsub("ID", "Id").underscore.upcase
-          code << equal(prefix + c_name, member.value)
+          code << "#if NGTCP2_VERSION_NUM >= #{SINCE[member.to_s]? || 0}\n" << equal(prefix + c_name, member.value) << "#endif\n"
         end
       {% end %}
     end
