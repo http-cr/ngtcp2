@@ -6,7 +6,7 @@ module Ngtcp2
   # Linker flags for the libraries chosen by `scripts/build-ngtcp2.sh`. Without
   # an `ext/build-config` the system libraries are used.
   #
-  # Bundled libraries are given as files, because the compiler puts its own
+  # Bundled libraries, and the OpenSSL they were built with, are given as files, because the compiler puts its own
   # library directory (all of Homebrew, for example) ahead of any `-L` here. They
   # precede the standard library's `-lssl -lcrypto`, so that Crystal's OpenSSL
   # bindings resolve to the same copy as libngtcp2_crypto_ossl. `Runtime`
@@ -28,7 +28,10 @@ module Ngtcp2
       {% if config.includes?("OPENSSL=bundled") %}
         OPENSSL = {{ "'#{dir}/libssl.#{extension}' '#{dir}/libcrypto.#{extension}'" }}
       {% else %}
-        OPENSSL = "`pkg-config --libs --silence-errors libssl libcrypto || printf %s '-lssl -lcrypto'`"
+        {% libdir = config.lines.find(&.starts_with?("OPENSSL_LIBDIR=")) %}
+        {% libdir = (libdir ? libdir.gsub(/^OPENSSL_LIBDIR=/, "") : "").id %}
+        OPENSSL = {{ "`if test -e '#{libdir}/libssl.#{extension}'; then printf '%s ' '#{libdir}/libssl.#{extension}' '#{libdir}/libcrypto.#{extension}'; " +
+                       "else pkg-config --libs --silence-errors libssl libcrypto || printf %s '-lssl -lcrypto'; fi`" }}
       {% end %}
     {% end %}
   end
