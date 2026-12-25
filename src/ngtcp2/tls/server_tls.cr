@@ -23,7 +23,8 @@ module Ngtcp2
   # handshake is complete (0-RTT). An attacker can replay such data. OpenSSL
   # makes sure that each ticket is used for it only once per process, but another
   # server with the same ticket keys cannot know; so act on early data only if
-  # doing it twice is harmless.
+  # doing it twice is harmless. For this OpenSSL keeps up to 20480 sessions, or
+  # about 20 MB, per context.
   class ServerTLS < TLS
     getter? early_data : Bool
 
