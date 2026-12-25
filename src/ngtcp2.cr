@@ -1,3 +1,7 @@
+{% if compare_versions(Crystal::VERSION, "1.22.1") < 0 %}
+  {% raise "ngtcp2 requires Crystal 1.22.1 or later, because of bugs in mutexes and timeouts of earlier ones" %}
+{% end %}
+
 require "./ngtcp2/bindings/*"
 require "./ngtcp2/runtime"
 require "./ngtcp2/time"

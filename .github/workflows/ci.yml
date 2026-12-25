@@ -31,7 +31,7 @@ jobs:
             expect: NGTCP2=bundled OPENSSL=bundled
           - name: Ubuntu 22.04, bundled libraries, oldest Crystal
             os: ubuntu-22.04
-            crystal: "1.19"
+            crystal: "1.22.1"
             expect: NGTCP2=bundled OPENSSL=bundled
           - name: Ubuntu 24.04 ARM, bundled libraries
             os: ubuntu-24.04-arm
@@ -39,7 +39,7 @@ jobs:
             expect: NGTCP2=bundled OPENSSL=bundled
           - name: Ubuntu 24.04, preview_mt
             os: ubuntu-24.04
-            crystal: "1.19"
+            crystal: "1.22.1"
             flags: -Dpreview_mt -Dexecution_context
             expect: NGTCP2=bundled OPENSSL=bundled
           - name: macOS, system libraries
