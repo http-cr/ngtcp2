@@ -162,7 +162,8 @@ module Ngtcp2
     event select_preferred_address, Connection, PreferredAddress, returns: Path?
 
     # For clients: the server sent a token that validates the client's address
-    # when passed to the next `Connection.client`.
+    # when passed to the next `Connection.client`. Tokens of more than
+    # `Connection::MAX_TOKEN_SIZE` bytes are ignored.
     #
     # Block arguments: connection, token.
     event new_token, Connection, Bytes

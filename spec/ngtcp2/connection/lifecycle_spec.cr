@@ -221,7 +221,7 @@ describe Ngtcp2::Connection do
         .on_log { |_, line| lines << line }
       Pair.open(client) { ended.should eq 0 }
       ended.should eq 1
-      qlog.to_s.should contain "quic:packet_sent"
+      qlog.to_s.should contain ":packet_sent"
       lines.size.should be > 10
       lines.first.should start_with "I0"
       lines.none?(&.ends_with?('\n')).should be_true

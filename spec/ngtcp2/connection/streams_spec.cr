@@ -342,6 +342,25 @@ describe Ngtcp2::Connection do
     end
   end
 
+  describe "#lost_stream_packets" do
+    it "counts the packets with data of a stream that were lost" do
+      Pair.open do |pair|
+        id, other = pair.client.open_bidi_stream, pair.client.open_bidi_stream
+        pair.client.lost_stream_packets(id).should eq 0
+        pair.drop = ->(_from_client : Bool, _data : Bytes) { true }
+        pair.send(pair.client, id, "x".to_slice)
+        pair.drop = nil
+        # Acknowledged packets after it tell that it was lost.
+        5.times { pair.send(pair.client, other, "x".to_slice) }
+        pair.settle
+        pair.client.lost_stream_packets(id).should eq 1
+        pair.client.lost_stream_packets(other).should eq 0
+        pair.client.unacknowledged_bytes(id).should eq 0
+        pair.client.lost_stream_packets(400).should eq 0
+      end
+    end
+  end
+
   describe "datagrams" do
     it "are delivered, acknowledged and reported as lost" do
       received = [] of {String, Bool}
@@ -387,6 +406,23 @@ describe Ngtcp2::Connection do
         pair.client.write_datagram(pair.buffer, Bytes.new(58), pair.now).datagram_accepted?.should be_true
         error = expect_raises(Ngtcp2::LibraryError) { pair.client.write_datagram(pair.buffer, Bytes.new(60), pair.now) }
         error.code.invalid_argument?.should be_true
+      end
+    end
+
+    it "respect tiny limits of the peer" do
+      (1..70).each do |limit|
+        params = Fixtures.params
+        params.max_datagram_frame_size = limit
+        Pair.open(server_params: params) do |pair|
+          size = pair.client.max_datagram_size
+          if limit == 1
+            size.should be_nil
+          else
+            size = size.should_not(be_nil)
+            size.should be >= limit - 3
+            pair.client.write_datagram(pair.buffer, Bytes.new(size), pair.now).datagram_accepted?.should be_true
+          end
+        end
       end
     end
 

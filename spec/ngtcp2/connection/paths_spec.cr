@@ -178,7 +178,7 @@ describe Ngtcp2::Connection do
       Pair.open(client) do |pair|
         tokens.should eq [nil]
         pair.client.migrate_immediately(Ngtcp2::Path.new(Socket::IPAddress.new("127.0.0.1", 41_000), Pair::SERVER_ADDRESS), pair.now)
-        token = pair.client.active_destination_connection_ids.last[1].should_not(be_nil)
+        token = pair.client.active_destination_connection_ids.compact_map(&.last).first
         token.bytes.to_set.size.should be > 4
       end
     end

@@ -23,9 +23,8 @@ module Ngtcp2
       cb.version_negotiation = ->LibNgtcp2Crypto.version_negotiation_cb
 
       {% begin %}
-        {% always = %w(handshake_completed acked_stream_data_offset rand get_new_connection_id2 recv_stateless_reset2 stream_close2 tls_early_data_rejected) %}
+        {% always = %w(handshake_completed handshake_confirmed acked_stream_data_offset rand get_new_connection_id2 recv_stateless_reset2 stream_close2 tls_early_data_rejected) %}
         {% optional = {
-             handshake_confirmed:           "handshake_confirmed",
              stream_open:                   "stream_open",
              recv_stream_data:              "stream_data",
              stream_reset:                  "stream_reset",
@@ -66,12 +65,12 @@ module Ngtcp2
         connection.callbacks.handshake_completed.try &.call(connection)
         # ngtcp2 confirms the handshake to clients only. For servers it is the
         # same event (RFC 9001 section 4.1.2).
-        connection.callbacks.handshake_confirmed.try &.call(connection) if connection.server? && !connection.destroyed?
+        connection.confirm_handshake if connection.server? && !connection.destroyed?
       end
     end
 
     def self.handshake_confirmed(conn : LibNgtcp2::Conn*, user_data : Void*) : Int32
-      Connection.dispatch(user_data) { |connection| connection.callbacks.handshake_confirmed.try &.call(connection) }
+      Connection.dispatch(user_data, &.confirm_handshake)
     end
 
     def self.stream_open(conn : LibNgtcp2::Conn*, stream_id : Int64, user_data : Void*) : Int32
@@ -209,6 +208,8 @@ module Ngtcp2
     end
 
     def self.recv_new_token(conn : LibNgtcp2::Conn*, token : UInt8*, tokenlen : LibC::SizeT, user_data : Void*) : Int32
+      # Of no use, because it could not be sent back.
+      return 0 if tokenlen > Connection::MAX_TOKEN_SIZE
       Connection.dispatch(user_data) do |connection|
         connection.callbacks.new_token.try &.call(connection, Bytes.new(token, tokenlen).dup)
       end

@@ -85,6 +85,17 @@ module Ngtcp2
 
     # :nodoc:
     #
+    # Cuts off the reason, but not inside of a character.
+    def with_reason_limit(size : Int32) : self
+      return self if @reason.size <= size
+      while size > 0 && @reason[size] & 0xc0 == 0x80
+        size -= 1
+      end
+      CloseInfo.new(@type, @error_code, @reason[0, size], @frame_type)
+    end
+
+    # :nodoc:
+    #
     # Points to the reason of this object.
     def to_native : LibNgtcp2::CcErr
       native = LibNgtcp2::CcErr.new

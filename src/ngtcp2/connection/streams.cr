@@ -122,6 +122,16 @@ module Ngtcp2
       @send_queues[stream_id]?.try(&.bytesize) || 0_u64
     end
 
+    # How many packets with data of the stream, or its end, were lost so far. What
+    # was in them is sent again. Zero if the stream does not exist.
+    #
+    # An acknowledgement of the end of a stream is reported by
+    # `Callbacks#on_stream_data_acked` like one of 0 bytes, unless it was lost and
+    # then sent again together with data.
+    def lost_stream_packets(stream_id : Int64) : UInt64
+      LibNgtcp2.conn_get_stream_loss_count(conn, stream_id).to_u64
+    end
+
     # The size of the largest datagram that can be sent now. It grows with path
     # MTU discovery. Nil if the peer does not support datagrams, or that is not
     # known yet.
@@ -130,7 +140,8 @@ module Ngtcp2
       remote = LibNgtcp2.conn_get_remote_transport_params(conn)
       return if remote.null?
       frame_limit = remote.value.max_datagram_frame_size.to_i64
-      return if frame_limit == 0
+      # Even an empty one needs a type and a length.
+      return if frame_limit < 2
       # Short header with the longest packet number, and AEAD tag.
       overhead = 1 + LibNgtcp2.conn_get_dcid(conn).value.datalen.to_i64 + 4 + 16
       room = LibNgtcp2.conn_get_path_max_tx_udp_payload_size(conn).to_i64 - overhead

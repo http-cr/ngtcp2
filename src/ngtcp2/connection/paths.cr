@@ -56,11 +56,11 @@ module Ngtcp2
       ConnectionID.new(LibNgtcp2.conn_get_dcid(conn).value)
     end
 
-    # The peer's connection IDs in use on any path, with the tokens that the peer
-    # would reset them with.
+    # The peer's connection IDs in use on any path, in no particular order, with the
+    # tokens that the peer would reset them with.
     def active_destination_connection_ids : Array({ConnectionID, StatelessResetToken?})
       conn = self.conn
-      ids = Array(LibNgtcp2::CidToken3).new(LibNgtcp2.conn_get_active_dcid(conn, nil)) { LibNgtcp2::CidToken3.new }
+      ids = Array(LibNgtcp2::CidToken2).new(LibNgtcp2.conn_get_active_dcid(conn, nil)) { LibNgtcp2::CidToken2.new }
       LibNgtcp2.conn_get_active_dcid(conn, ids)
       ids.map do |id|
         token = StatelessResetToken.new(id.token.data) unless id.token_present == 0

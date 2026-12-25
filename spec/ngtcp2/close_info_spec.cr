@@ -19,7 +19,7 @@ describe Ngtcp2::CloseInfo do
       -212 => 0x6,
       -217 => 0x7,
       -203 => 0xa,
-      -503 => 0x1,
+      -501 => 0x1,
     }.each do |code, expected|
       Ngtcp2::CloseInfo.for(Ngtcp2::LibraryError.for(code)).should_not(be_nil).error_code.should eq expected
     end

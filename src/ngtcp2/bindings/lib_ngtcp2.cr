@@ -315,9 +315,10 @@ module Ngtcp2
       pkt_discarded : UInt64
     end
 
-    struct CidToken3
+    struct CidToken2
       seq : UInt64
       cid : CID
+      ps : PathStorage
       token : ResetToken
       token_present : UInt8
     end
@@ -423,7 +424,9 @@ module Ngtcp2
     fun conn_get_dcid = ngtcp2_conn_get_dcid2(conn : Conn*) : CID*
     fun conn_get_client_initial_dcid = ngtcp2_conn_get_client_initial_dcid2(conn : Conn*) : CID*
     fun conn_get_scid = ngtcp2_conn_get_scid2(conn : Conn*, dest : CID*) : LibC::SizeT
-    fun conn_get_active_dcid = ngtcp2_conn_get_active_dcid4(conn : Conn*, dest : CidToken3*) : LibC::SizeT
+    # Its successor came with 1.27.
+    fun conn_get_active_dcid = ngtcp2_conn_get_active_dcid3(conn : Conn*, dest : CidToken2*) : LibC::SizeT
+    fun conn_get_stream_loss_count = ngtcp2_conn_get_stream_loss_count2(conn : Conn*, stream_id : Int64) : LibC::SizeT
 
     fun conn_set_local_addr = ngtcp2_conn_set_local_addr(conn : Conn*, addr : Addr*)
     fun conn_get_path = ngtcp2_conn_get_path2(conn : Conn*) : Path*

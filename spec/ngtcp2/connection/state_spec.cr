@@ -40,6 +40,69 @@ describe Ngtcp2::Connection do
       end
     end
 
+    {true, false}.each do |from_client|
+      {true, false}.each do |application|
+        it "cuts off long reasons when the #{from_client ? "client" : "server"} closes with #{application ? "an application" : "a transport"} error" do
+          # 3 bytes per character.
+          reason = "\u{20ac}" * 1000
+          info = application ? Ngtcp2::CloseInfo.application(1, reason) : Ngtcp2::CloseInfo.transport(:internal_error, reason)
+          Pair.open do |pair|
+            closer, other = from_client ? {pair.client, pair.server} : {pair.server, pair.client}
+            close(pair, from_client, info).should be > 0
+            received = other.remote_close.should_not(be_nil)
+            received.reason_string.should eq "\u{20ac}" * 341
+            received.error_code.should eq info.error_code
+            closer.local_close.should eq received
+          end
+        end
+      end
+    end
+
+    it "cuts off long reasons during the handshake" do
+      # The client has the keys of the server's first flight, but the server not
+      # yet those of the client's.
+      {true, false}.each do |from_client|
+        pair = Pair.new
+        pair.transmit(from_client: true)
+        pair.transmit(from_client: false)
+        pair.client.handshake_completed?.should be_true if from_client
+        close(pair, from_client, Ngtcp2::CloseInfo.transport(:internal_error, "\u{20ac}" * 1000)).should be > 0
+        other = from_client ? pair.server : pair.client
+        other.remote_close.should_not(be_nil).reason_string.should eq "\u{20ac}" * 85
+        pair.destroy
+      end
+    end
+
+    # A server may send three times what it received, until it knows that the
+    # client is where it says.
+    it "leaves out a reason, and then the close, when there is no room" do
+      results = Set({Bool, Int32?}).new
+      info = Ngtcp2::CloseInfo.transport(:internal_error, "x" * 1000)
+      # Longer protocols leave less room.
+      {1, 120, 240}.each do |size|
+        (0..8).each do |packets|
+          alpn = {"x" * size}
+          pair = Pair.new(client_tls: Fixtures.client_tls(alpn: alpn), server_tls: Fixtures.server_tls(alpn: alpn))
+          pair.transmit(from_client: true)
+          while packets > 0
+            if pair.server.write_packet(pair.buffer, pair.now).packet?
+              packets -= 1
+            else
+              expiry = pair.server.expiry.should_not(be_nil)
+              # Only the idle timeout is left.
+              break if expiry > 20_000_000_000
+              pair.now = Math.max(pair.now, expiry)
+              pair.server.handle_expiry(pair.now)
+            end
+          end
+          written = pair.server.write_close(pair.buffer, info, pair.now)
+          results << {written > 0, pair.server.local_close.try(&.reason.size)}
+          pair.destroy
+        end
+      end
+      results.should eq Set{ {true, 256}, {true, 0}, {false, nil} }
+    end
+
     it "sends transport errors" do
       Pair.open do |pair|
         close(pair, true, Ngtcp2::CloseInfo.transport(:flow_control_error, "x"))
@@ -316,6 +379,17 @@ describe Ngtcp2::Connection do
         tokens.should eq ["secret".to_slice]
         expect_raises(Ngtcp2::InvalidStateError) { pair.client.submit_new_token("x".to_slice) }
         expect_raises(ArgumentError) { pair.server.submit_new_token(Bytes.empty) }
+      end
+    end
+
+    it "ignores tokens that could not be sent back" do
+      tokens = [] of Bytes
+      client = Ngtcp2::Callbacks.new.on_new_token { |_, token| tokens << token }
+      Pair.open(client) do |pair|
+        {513, 512, 1000}.each { |size| pair.server.submit_new_token(Bytes.new(size, 1)) }
+        pair.settle
+        tokens.map(&.size).should eq [512]
+        Pair.new(token: tokens.first).destroy
       end
     end
 

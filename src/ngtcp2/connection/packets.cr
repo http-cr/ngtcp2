@@ -3,6 +3,12 @@ module Ngtcp2
     # The most chunks `#write_stream` and `#write_datagram` take.
     MAX_CHUNKS = 16
 
+    # How many bytes of a reason `#write_close` sends. Peers with ngtcp2 keep no
+    # more.
+    MAX_CLOSE_REASON = 1024
+    # The same until the handshake is confirmed.
+    MAX_EARLY_CLOSE_REASON = 256
+
     # Processes a received UDP payload, which arrived on *path* with the ECN
     # codepoint *ecn*. Nothing refers to *data* afterwards.
     #
@@ -182,32 +188,46 @@ module Ngtcp2
 
     # Writes the packet that closes the connection, and returns its size: 0 if
     # there is nothing to send, because the peer closed the connection, or was
-    # never heard of.
+    # never heard of, or nothing may be sent before more comes from a client whose
+    # address is not validated.
     #
     # Afterwards `#closing?` is true, and `#read_packet` raises `ClosingError`.
     # Send the packet again from time to time when that happens, and destroy the
     # connection after three times `#pto`.
     #
-    # Reasons should be short: they are cut off when they do not fit.
+    # Reasons should be short. They are cut off after `MAX_CLOSE_REASON` bytes, or
+    # `MAX_EARLY_CLOSE_REASON` until the handshake is confirmed, when the close is
+    # sent several times over with different keys. If there is no room even for that,
+    # like before the address of a client is validated, they are left out.
     def write_close(dest : Bytes, info : CloseInfo, timestamp : UInt64 = Ngtcp2.timestamp) : Int32
       check_buffer(dest)
       unless info.type.transport? || info.type.application?
         raise ArgumentError.new("Cannot be sent to the peer: #{info.type}")
       end
-      native = info.to_native
-      status = call(exclusive: true, coalescing: true) do |conn|
-        LibNgtcp2.conn_write_connection_close(conn, out_path, LibNgtcp2::PKT_INFO_VERSION, pointerof(@packet_info),
-          dest, dest.size, pointerof(native), advance(timestamp))
+      info = info.with_reason_limit(@handshake_confirmed ? MAX_CLOSE_REASON : MAX_EARLY_CLOSE_REASON)
+      status = try_write_close(dest, info, timestamp)
+      if status.in?(0, ErrorCode::NoBuffer.value) && !info.reason.empty?
+        info = info.with_reason_limit(0)
+        status = try_write_close(dest, info, timestamp)
       end
-      @coalescing = nil
       return 0 unless status
-      return 0 if status == ErrorCode::InvalidState.value
+      return 0 if status.in?(ErrorCode::InvalidState.value, ErrorCode::NoBuffer.value)
       check(status)
       if status > 0
         @local_close ||= info
         @send_path = Path.from(out_path) unless @send_path.same?(out_path)
       end
       status.to_i32
+    end
+
+    private def try_write_close(dest : Bytes, info : CloseInfo, timestamp : UInt64) : LibC::SSizeT?
+      native = info.to_native
+      status = call(exclusive: true, coalescing: true) do |conn|
+        LibNgtcp2.conn_write_connection_close(conn, out_path, LibNgtcp2::PKT_INFO_VERSION, pointerof(@packet_info),
+          dest, dest.size, pointerof(native), advance(timestamp))
+      end
+      @coalescing = nil
+      status
     end
 
     # The path along which the last packet written has to be sent.

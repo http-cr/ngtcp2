@@ -1,10 +1,17 @@
 module Ngtcp2
   class Connection
     @local_close : CloseInfo?
+    @handshake_confirmed = false
 
     # Whether the handshake is complete. See `Callbacks#on_handshake_completed`.
     def handshake_completed? : Bool
       LibNgtcp2.conn_get_handshake_completed(conn) != 0
+    end
+
+    # :nodoc:
+    def confirm_handshake : Nil
+      @handshake_confirmed = true
+      @callbacks.handshake_confirmed.try &.call(self)
     end
 
     # Whether this side closed the connection. See `#write_close`.
@@ -23,7 +30,7 @@ module Ngtcp2
       LibNgtcp2.conn_after_retry(conn) != 0
     end
 
-    # What `#write_close` sent first. Nil if it did not send anything.
+    # What `#write_close` sent first, with the reason as far as it was sent. Nil if it did not send anything.
     def local_close : CloseInfo?
       @local_close
     end
