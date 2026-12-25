@@ -6,6 +6,21 @@ describe Ngtcp2::Runtime do
     Ngtcp2::Runtime.single_openssl?.should be_true
   end
 
+  it "uses the libraries that the build script chose" do
+    config = File.read(CHeaders::ROOT / "ext" / "build-config")
+    bundled = File.realpath(CHeaders::ROOT / "ext")
+    {
+      "NGTCP2"  => {(->Ngtcp2::LibNgtcp2.conn_del).pointer, (->Ngtcp2::LibNgtcp2Crypto.ossl_init).pointer},
+      "OPENSSL" => {(->LibSSL.tls_method).pointer, (->LibCrypto.evp_sha256).pointer},
+    }.each do |name, functions|
+      functions.each do |function|
+        LibC.dladdr(function, out info).should_not eq 0
+        path = File.realpath(String.new(info.dli_fname))
+        path.starts_with?(bundled).should eq(config.includes?("#{name}=bundled"))
+      end
+    end
+  end
+
   it "rejects old versions of OpenSSL" do
     expect_raises(Ngtcp2::IncompatibleLibraryError, "OpenSSL 3.5.0 or later is required, found 3.0.13") do
       Ngtcp2::Runtime.check_openssl_version(0x300000d0_u64)
