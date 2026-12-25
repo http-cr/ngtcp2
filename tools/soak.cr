@@ -2,7 +2,7 @@
 # that loses, repeats and reorders packets, and fails if data is damaged or
 # memory grows:
 #
-#     soak [ROUNDS [THREADS]]
+#     soak [ROUNDS [THREADS]] [--ignore-growth]
 #
 # Every other connection is not destroyed but left to the garbage collector.
 require "wait_group"
@@ -11,9 +11,10 @@ require "../spec/support/fixtures"
 require "../spec/support/pair"
 require "../spec/support/native_heap"
 
+ignore_growth = !ARGV.delete("--ignore-growth").nil?
 rounds = (ARGV[0]? || 400).to_i
 threads = (ARGV[1]? || 4).to_i
-abort "usage: soak [ROUNDS [THREADS]]" unless rounds >= 40 && threads > 0
+abort "usage: soak [ROUNDS [THREADS]] [--ignore-growth]" unless rounds >= 40 && threads > 0
 
 class Soak
   PAYLOAD = Random.new(1).random_bytes(60_000)
@@ -99,5 +100,5 @@ puts "#{pairs} pairs of connections in #{threads} threads in #{elapsed.total_sec
 puts "growth per pair: #{native_growth.round} bytes of C heap, #{collected_growth.round} bytes of garbage collected heap"
 # A leaked pair is more than 100 KB. The allowance is for the last few pairs,
 # which stale stack slots can keep alive.
-abort "FAILED: memory grows" if native_growth > 500 || collected_growth > 500
+abort "FAILED: memory grows" if !ignore_growth && (native_growth > 500 || collected_growth > 500)
 puts "PASSED"

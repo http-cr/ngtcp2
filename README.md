@@ -277,7 +277,8 @@ also run the examples in this file and in the documentation.
 | Tool | |
 |---|---|
 | `tools/interop.sh` | tests against [aioquic](https://github.com/aiortc/aioquic) in both directions |
-| `tools/soak.cr` | looks for leaks and data races with connections in several threads |
+| `tools/soak.cr` | looks for leaks and damaged data with connections in several threads |
+| `tools/sanitize.sh` | runs the specs with AddressSanitizer checking what ngtcp2 does with the memory it is given |
 | `tools/benchmark.cr` | measures handshakes and throughput |
 
 ## Contributing

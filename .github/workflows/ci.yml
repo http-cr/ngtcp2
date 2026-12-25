@@ -2,118 +2,139 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+  schedule:
+    # Finds out when new versions of Crystal, OpenSSL or ngtcp2 break something.
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
 
-# Cancel in-progress runs when a new commit is pushed
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04, bundled libraries
+            os: ubuntu-24.04
+            crystal: latest
+            expect: NGTCP2=bundled OPENSSL=bundled
+          - name: Ubuntu 22.04, bundled libraries, oldest Crystal
+            os: ubuntu-22.04
+            crystal: "1.19"
+            expect: NGTCP2=bundled OPENSSL=bundled
+          - name: Ubuntu 24.04 ARM, bundled libraries
+            os: ubuntu-24.04-arm
+            crystal: latest
+            expect: NGTCP2=bundled OPENSSL=bundled
+          - name: Ubuntu 24.04, preview_mt
+            os: ubuntu-24.04
+            crystal: "1.19"
+            flags: -Dpreview_mt -Dexecution_context
+            expect: NGTCP2=bundled OPENSSL=bundled
+          - name: macOS, system libraries
+            os: macos-15
+            crystal: latest
+            expect: NGTCP2=system OPENSSL=system
+          - name: macOS, bundled ngtcp2
+            os: macos-15
+            crystal: latest
+            env: NGTCP2_BUNDLED=1
+            expect: NGTCP2=bundled OPENSSL=system
+          - name: macOS, bundled libraries
+            os: macos-15
+            crystal: latest
+            env: OPENSSL_BUNDLED=1
+            expect: NGTCP2=bundled OPENSSL=bundled
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ matrix.crystal }}
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake perl pkg-config libssl-dev
+      - name: Install libraries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake libngtcp2 openssl pkgconf
+          openssl="$(brew deps --installed libngtcp2 | grep -m1 '^openssl')"
+          echo "PKG_CONFIG_PATH=$(brew --prefix "$openssl")/lib/pkgconfig" >> "$GITHUB_ENV"
+      - run: shards install
+      - name: Cache the libraries
+        uses: actions/cache@v4
+        with:
+          path: ext
+          key: ext-${{ matrix.os }}-${{ matrix.env }}-${{ hashFiles('scripts/build-ngtcp2.sh') }}
+      - name: Build the libraries
+        run: |
+          env ${{ matrix.env }} scripts/build-ngtcp2.sh
+          for setting in ${{ matrix.expect }}; do grep -qx "$setting" ext/build-config; done
+      - name: Run the specs
+        run: crystal spec --warnings=all --error-on-warnings ${{ matrix.flags }}
+      - name: Build the tools
+        run: |
+          mkdir -p bin
+          for tool in soak benchmark interop_client interop_server; do
+            crystal build --release --warnings=all --error-on-warnings ${{ matrix.flags }} "tools/$tool.cr" -o "bin/$tool"
+          done
+      - name: Check that programs have one OpenSSL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ldd bin/soak
+          test "$(ldd bin/soak | grep -c 'libcrypto')" = 1
+          ldd bin/soak | grep libcrypto | grep -q "ext/install/lib"
+      - name: Look for leaks and races
+        run: |
+          bin/soak 400 1
+          bin/soak 1000 4
+      - run: bin/benchmark
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test against aioquic
+        run: |
+          python -m pip install -r tools/requirements.txt
+          PYTHON=python tools/interop.sh bin/interop_client bin/interop_server
 
-    - name: Install Crystal
-      uses: crystal-lang/install-crystal@v1
-      with:
-        crystal: latest
-
-    - name: Install build dependencies (macOS)
-      if: runner.os == 'macOS'
-      run: brew install cmake openssl libngtcp2
-
-    - name: Install dependencies
-      run: shards install
-
-    - name: Build ngtcp2 static libraries
-      run: ./scripts/build-ngtcp2.sh
-
-    - name: Run specs (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig:$PKG_CONFIG_PATH"
-        crystal spec --warnings=all -v
-
-    - name: Run specs (Linux)
-      if: runner.os == 'Linux'
-      run: crystal spec --warnings=all -v
-
-  interop:
-    runs-on: ubuntu-latest
-
+  sanitizer:
+    # Specs with ngtcp2 checking its memory accesses, so that a buffer the
+    # bindings size or free wrongly is found where the damage is done.
+    name: AddressSanitizer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Install Crystal
-      uses: crystal-lang/install-crystal@v1
-      with:
-        crystal: latest
-
-    - name: Install build dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y cmake pkg-config
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: "3.12"
-
-    - name: Install aioquic
-      run: pip install aioquic
-
-    - name: Install dependencies
-      run: shards install
-
-    - name: Build ngtcp2 libraries
-      run: ./scripts/build-ngtcp2.sh
-
-    - name: Build Crystal interop client
-      run: crystal build --warnings=all tools/interop_client.cr -o /tmp/ngtcp2_interop_client
-
-    - name: Run Crystal ngtcp2 <-> aioquic QUIC interop test
-      run: |
-        set -euo pipefail
-        TMPDIR=$(mktemp -d)
-        trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$TMPDIR"' EXIT
-
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-          -keyout "$TMPDIR/key.pem" -out "$TMPDIR/cert.pem" \
-          -days 1 -nodes -subj "/CN=localhost"
-
-        python3 tools/interop_aioquic_server.py \
-          --host 127.0.0.1 --port 4433 \
-          --cert "$TMPDIR/cert.pem" --key "$TMPDIR/key.pem" &
-        SERVER_PID=$!
-
-        sleep 1
-        /tmp/ngtcp2_interop_client 127.0.0.1 4433 /
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake libclang-rt-dev perl pkg-config libssl-dev
+      - run: shards install
+      - run: tools/sanitize.sh
 
   lint:
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Install Crystal
-      uses: crystal-lang/install-crystal@v1
-      with:
-        crystal: latest
-
-    - name: Check formatting
-      run: crystal tool format --check
-
-    - name: Run Ameba
-      uses: docker://ghcr.io/crystal-ameba/ameba
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+      - run: crystal tool format --check src spec tools
+      - name: Check the shell scripts
+        run: shellcheck scripts/*.sh tools/*.sh spec/fixtures/*.sh
+      - run: crystal docs --error-on-warnings
+      - name: Run Ameba
+        uses: docker://ghcr.io/crystal-ameba/ameba:1.6.4
+        with:
+          args: src spec tools
