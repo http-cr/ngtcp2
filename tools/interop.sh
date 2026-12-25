@@ -29,11 +29,16 @@ run() {
   echo "== $description"
   "${command[@]}" >"$work/server.log" 2>&1 &
   pid=$!
-  for _ in $(seq 100); do
+  for _ in $(seq 600); do
     grep -q '^READY' "$work/server.log" && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.1
   done
+  if ! grep -q '^READY' "$work/server.log"; then
+    cat "$work/server.log"
+    echo "FAILED: the server did not start: $description" >&2
+    exit 1
+  fi
   if ! "$@" >"$work/client.log" 2>&1 ||
     [ "$(tail -n 1 "$work/client.log")" != PASSED ] ||
     [ "$(grep -c '^CONNECTED' "$work/server.log")" -lt "$expected" ]; then

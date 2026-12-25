@@ -13,6 +13,8 @@ describe Ngtcp2::ServerTLS do
     pair = Pair.new(server_callbacks: server, client_tls: Fixtures.client_tls(alpn: {"other"}))
     error = expect_raises(Ngtcp2::CryptoError, "no application protocol") { pair.handshake }
     error.alert.should eq 120
+    # Before the server sent anything.
+    pair.server.stats.packets_sent.should eq 0
     size = pair.server.write_close(pair.buffer, Ngtcp2::CloseInfo.for(error).should_not(be_nil), pair.now)
     expect_raises(Ngtcp2::DrainingError) do
       pair.deliver(false, Pair::Datagram.new(pair.buffer[0, size].dup, pair.server.send_path, :not_ect))
