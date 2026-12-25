@@ -31,8 +31,14 @@ class Endpoint
       end
     end
 
-    def empty? : Bool
-      @chunks.empty?
+    # Whether the stream ends after `#next_chunks`.
+    def ends? : Bool
+      fin? && @chunks.size <= Ngtcp2::Connection::MAX_CHUNKS
+    end
+
+    # Whether nothing is left to do for now, after *taken* bytes were.
+    def idle?(taken : Int32?) : Bool
+      !taken.nil? && @chunks.empty? && !fin?
     end
   end
 
@@ -233,13 +239,10 @@ class Endpoint
   # Returns whether the connection still works.
   private def flush(state : State, id : Int64, stream : Outgoing) : Bool
     loop do
-      chunks = stream.next_chunks
-      size = chunks.sum(&.size)
-      result = attempt(state, &.write_stream(@buffer, id, chunks, fin: stream.fin? && chunks.size < Ngtcp2::Connection::MAX_CHUNKS))
+      result = attempt(state, &.write_stream(@buffer, id, stream.next_chunks, fin: stream.ends?))
       return false unless result
-      taken = result.stream_bytes
-      stream.advance(taken) if taken
-      over = result.fin? || stream_gone?(result) || (stream.empty? && !stream.fin? && taken == size)
+      result.stream_bytes.try { |taken| stream.advance(taken) }
+      over = result.fin? || stream_gone?(result) || stream.idle?(result.stream_bytes)
       state.outgoing.delete(id) if over
       reply(state.connection.send_path, result.size) if result.packet?
       return true if over || !result.packet?

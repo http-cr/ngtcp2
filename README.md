@@ -1,333 +1,292 @@
 # ngtcp2
 
-Crystal bindings for [ngtcp2](https://github.com/ngtcp2/ngtcp2) - a pure QUIC protocol implementation.
+[ngtcp2](https://github.com/ngtcp2/ngtcp2) for Crystal: the QUIC transport
+protocol (RFC 9000, 9001, 9002, 9221, 9369) with TLS 1.3 from OpenSSL.
 
-## Overview
+ngtcp2 is a protocol engine. It turns received UDP datagrams into events, and
+streams into datagrams to send, but has no sockets, fibers or timers. Those are up
+to you. This shard is meant for writing QUIC libraries and unusual applications;
+it does not give you an `IO` per stream.
 
-ngtcp2 is a high-performance QUIC protocol implementation written in C. This shard provides Crystal bindings with a high-level, idiomatic API that wraps the low-level C library while maintaining safety and ease of use.
-
-**QUIC** is a modern transport protocol designed as a replacement for TCP+TLS, offering:
-- Reduced connection establishment latency (0-RTT and 1-RTT handshakes)
-- Improved multiplexing without head-of-line blocking
-- Built-in encryption (via TLS 1.3)
-- Connection migration support
-- Better congestion control
-
-## System Requirements
-
-This library uses **smart detection** to automatically use system libraries when available, or build bundled libraries as needed.
-
-### Minimum Requirements
-
-- **OpenSSL 3.0+** - For TLS 1.3 support
-- **CMake** (only if building bundled libraries)
-- **Git** (only if building bundled libraries)
-
-### How It Works
-
-The postinstall script automatically detects your system configuration:
-
-1. **OpenSSL Detection**
-   - If OpenSSL >= 3.5 (including OpenSSL 4.x, with native QUIC support) → Uses system OpenSSL
-   - If OpenSSL < 3.5 → Builds static OpenSSL 3.6.0 for ngtcp2 only
-   - *Note:* Static OpenSSL is embedded into the shared `libngtcp2_crypto_ossl` and coexists safely with Crystal's dynamic OpenSSL
-
-2. **ngtcp2 Detection**
-   - If system ngtcp2 >= 1.0 is found → Uses system libraries
-   - Otherwise → Builds shared ngtcp2 v1.27.0 (linked via rpath)
-
-### Supported Platforms
-
-#### Works Out-of-the-Box (OpenSSL 3.5+ / 4.x)
-- **macOS**: `brew install libngtcp2 openssl` (or `openssl@3`)
-- **Debian 13 (Trixie)+**: Built-in OpenSSL 3.5+
-- **Ubuntu 25.04+ / Fedora / Arch**: Built-in OpenSSL 3.5+ / 4.x
-
-#### Works with Static OpenSSL Fallback (OpenSSL 3.0–3.4)
-- **Ubuntu 22.04 / 24.04 LTS**: Builds static OpenSSL 3.6
-- **Debian 12 (Bookworm)**: Builds static OpenSSL 3.6
-- Any system with OpenSSL 3.0+ → Automatically builds what's needed
+- Client and server connections, streams, flow control and datagrams
+- Certificate verification with names on by default, or your own (pinning)
+- Session resumption and early data (0-RTT)
+- Retry, address validation tokens, version negotiation, stateless reset
+- Migration, NAT rebinding, preferred address, key update, path MTU discovery
+- Memory safe: a connection keeps alive everything C points to, methods raise
+  after `#destroy`, and callbacks may raise or destroy the connection
+- No allocations and no copies of stream data per packet
 
 ## Installation
 
-1. Add the dependency to your `shard.yml`:
+```yaml
+dependencies:
+  ngtcp2:
+    github: http-cr/ngtcp2
+    version: ~> 1.0
+```
 
-   ```yaml
-   dependencies:
-     ngtcp2:
-       github: http-cr/ngtcp2
-   ```
+Requires Crystal 1.19 or later, Linux or macOS.
 
-2. Run `shards install`
+`shards install` runs `scripts/build-ngtcp2.sh`, which needs `pkg-config` and a C
+compiler. It picks one of these, in this order:
 
-   The postinstall script will automatically:
-   - Detect available system libraries
-   - Build only what's missing (if any)
-   - Configure Crystal to link correctly at compile time
-   - Create `ext/build-config` with detection results
+| OpenSSL of the system | ngtcp2 of the system | Result |
+|---|---|---|
+| 3.5 or later | 1.26 or later, for the same OpenSSL | uses both |
+| 3.5 or later | missing or unsuitable | builds ngtcp2 (needs CMake) |
+| older | any | builds OpenSSL and ngtcp2 (needs CMake, Perl and make; takes minutes) |
 
-3. **That's it!** The library works regardless of your system configuration.
+Sources are downloaded from the projects' releases on GitHub, and their SHA-256
+checksums are verified. Libraries are built in the `ext` directory of the shard,
+and programs refer to them there: when you move a program to another machine,
+bring `ext/install/lib` along and set `LD_LIBRARY_PATH`, or install the libraries
+in the system. Programs cannot be linked statically with `--static`.
+
+A process must have only one OpenSSL, because Crystal's standard library and
+ngtcp2 share its objects. If the script builds OpenSSL, the whole program uses
+that one. This is checked at program start: rather than corrupt memory, a program
+with an unsuitable combination raises `Ngtcp2::IncompatibleLibraryError`.
+
+Set `NGTCP2_BUNDLED=1` or `OPENSSL_BUNDLED=1` to build libraries even if the
+system has suitable ones. Run the script again after upgrading the system's.
 
 ## Usage
 
+This program connects a client and a server through UDP sockets. It needs a
+certificate for `server.example`, and that of the authority that issued it.
+
 ```crystal
 require "ngtcp2"
+require "socket"
 
-# Create connection ID
-dcid = Ngtcp2::ConnectionID.random
-scid = Ngtcp2::ConnectionID.random
+# Moves the packets of one connection.
+class Peer
+  getter connection : Ngtcp2::Connection
+  @buffer = Bytes.new(1452)
 
-# Setup path storage for network addresses
-path = Ngtcp2::PathStorage.new
-# Configure local/remote addresses on path...
-
-# Configure settings
-settings = Ngtcp2::Settings.new
-# Use a monotonic timestamp reference point
-reference = Time.instant
-settings.initial_timestamp((Time.instant - reference).total_nanoseconds.to_u64)
-
-# Configure transport parameters
-params = Ngtcp2::TransportParams.new
-params.max_data(1024 * 1024)
-params.max_streams_bidi(100)
-
-# Setup callbacks
-callbacks = Ngtcp2::Callbacks.new(:client)
-  .on_recv_stream_data do |conn, flags, stream_id, offset, data, stream_user_data|
-    # Handle received stream data
-    puts "Received #{data.size} bytes on stream #{stream_id}"
+  def initialize(@socket : UDPSocket, @connection)
   end
 
-# Create connection
-connection = Ngtcp2::Connection.client_new(
-  dcid: dcid,
-  scid: scid,
-  path: path.path,
-  version: Ngtcp2::LibNgtcp2::NGTCP2_PROTO_VER_V1,
-  callbacks: callbacks,
-  settings: settings,
-  transport_params: params
-)
+  # Sends *data* and the end of the stream.
+  def send(stream_id : Int64, data : Bytes) : Nil
+    loop do
+      result = connection.write_stream(@buffer, stream_id, data, fin: true)
+      # The connection refers to what it took until it is acknowledged.
+      data += result.stream_bytes || 0
+      transmit(result.size) if result.packet?
+      return if result.fin?
+      # Blocked by flow or congestion control.
+      receive unless result.packet?
+    end
+  end
 
-# Open a stream
-stream = connection.open_bidi_stream
+  # Sends and receives until the block is true.
+  def run(& : -> Bool) : Nil
+    until yield
+      flush
+      receive
+    end
+    flush
+  end
 
-# Send data on stream
-message = "Hello, QUIC!".to_slice
-data = Ngtcp2::Vec.from_slices([message])
-packet_buffer = Bytes.new(1200)  # MTU-sized buffer for outgoing packets
+  def flush : Nil
+    while (result = connection.write_packet(@buffer)).packet?
+      transmit(result.size)
+    end
+  end
 
-written, data_written = stream.write(
-  path: path,
-  buffer: packet_buffer,
-  data: data,
-  flags: 0_u32,
-  timestamp: (Time.instant - reference).total_nanoseconds.to_u64
-)
+  # Waits for a packet or a timer.
+  def receive : Nil
+    if expiry = connection.expiry
+      @socket.read_timeout = (expiry.to_i64 - Ngtcp2.timestamp.to_i64).clamp(1, nil).nanoseconds
+    end
+    size, remote = @socket.receive(@buffer)
+    connection.read_packet(Ngtcp2::Path.new(@socket.local_address, remote), @buffer[0, size])
+  rescue IO::TimeoutError
+    connection.handle_expiry
+  end
 
-# Clean up
-stream.shutdown
-connection.destroy
-```
+  def close : Nil
+    size = connection.write_close(@buffer, Ngtcp2::CloseInfo.application(0, "bye"))
+    transmit(size) if size > 0
+    connection.destroy
+  end
 
-### High-Level CryptoContext API
+  private def transmit(size : Int32) : Nil
+    @socket.send(@buffer[0, size], connection.send_path.remote)
+  end
+end
 
-For easier setup with TLS integration:
+# How much the other side may send, before `extend_max_*` allows more.
+params = Ngtcp2::TransportParams.new
+params.initial_max_data = 1_048_576
+params.initial_max_stream_data_bidi_local = 262_144
+params.initial_max_stream_data_bidi_remote = 262_144
+params.initial_max_streams_bidi = 100
+params.max_idle_timeout = 30.seconds
 
-```crystal
-require "ngtcp2"
-require "openssl"
+server_socket = UDPSocket.new
+server_socket.bind("127.0.0.1", 0)
 
-# Create SSL context
-ssl_ctx = OpenSSL::SSL::Context::Client.new
-ssl_ctx.alpn_protocols = ["h3"]
-# Configure ssl_ctx...
+spawn do
+  context = OpenSSL::SSL::Context::Server.new
+  context.certificate_chain = "server.crt"
+  context.private_key = "server.key"
 
-# Create crypto context (handles SSL + crypto setup)
-crypto_ctx = Ngtcp2::CryptoContext.client(ssl_ctx, hostname: "example.com")
+  request = IO::Memory.new
+  stream = nil
+  callbacks = Ngtcp2::Callbacks.new.on_stream_data do |connection, id, data, fin|
+    request.write(data)
+    connection.extend_max_stream_offset(id, data.size)
+    connection.extend_max_offset(data.size)
+    stream = id if fin
+  end
 
-# Create connection (simplified)
-# ... setup callbacks, settings, params as above ...
-connection = Ngtcp2::Connection.client_new(
-  dcid: dcid,
-  scid: scid,
-  path: path.path,
-  version: Ngtcp2::LibNgtcp2::NGTCP2_PROTO_VER_V1,
-  callbacks: callbacks,
-  settings: settings,
-  transport_params: params
-)
+  packet = Bytes.new(1452)
+  size, remote = server_socket.receive(packet)
+  path = Ngtcp2::Path.new(server_socket.local_address, remote)
+  header = Ngtcp2::Packet.accept(packet[0, size]) || raise "Not a QUIC client"
+  peer = Peer.new(server_socket, Ngtcp2::Connection.server(
+    tls: Ngtcp2::ServerTLS.new(context, alpn: {"shout"}),
+    header: header, path: path, callbacks: callbacks, transport_params: params))
+  peer.connection.read_packet(path, packet[0, size])
 
-# Link crypto context to connection
-crypto_ctx.connection_handle = connection.to_unsafe.as(Pointer(Void))
-connection.tls_native_handle = crypto_ctx.to_unsafe
-```
+  peer.run { !stream.nil? }
+  peer.send(stream.as(Int64), request.to_s.upcase.to_slice)
+  begin
+    peer.run { false }
+  rescue Ngtcp2::DrainingError
+    puts "The client left: #{peer.connection.remote_close}"
+  end
+  peer.connection.destroy
+  server_socket.close
+end
 
-## Features
+context = OpenSSL::SSL::Context::Client.new
+context.ca_certificates = "ca.crt"
 
-### Core Components
+done = false
+callbacks = Ngtcp2::Callbacks.new.on_stream_data do |_, _, data, fin|
+  puts String.new(data)
+  done = fin
+end
 
-- **Connection** - QUIC connection lifecycle management
-- **Stream** - Bidirectional and unidirectional stream operations
-- **Callbacks** - Flexible callback system for handling QUIC events
-- **Settings** - QUIC connection settings (congestion control, timeouts, etc.)
-- **TransportParams** - QUIC transport parameters negotiation
-- **PathStorage** - Network path management for connection migration
+socket = UDPSocket.new
+socket.bind("127.0.0.1", 0)
+client = Peer.new(socket, Ngtcp2::Connection.client(
+  tls: Ngtcp2::ClientTLS.new(context, alpn: {"shout"}),
+  server_name: "server.example",
+  path: Ngtcp2::Path.new(socket.local_address, server_socket.local_address),
+  callbacks: callbacks, transport_params: params))
 
-### Crypto Integration
-
-- **SSL** - OpenSSL wrapper for TLS 1.3 integration
-- **CryptoContext** - High-level crypto context orchestration
-- **CryptoToken** - Token generation and verification (Retry, Regular)
-- **CryptoUtils** - Crypto utility functions for QUIC
-- **Session** - TLS session management
-
-### Utilities
-
-- **ConnectionID** - QUIC connection ID generation and management
-- **PacketInfo** - ECN and packet metadata
-- **Error** - Type-safe error handling with specific exception classes
-- **Vec** - Zero-copy data buffer handling
-
-### Error Handling
-
-The library provides typed exceptions for different error categories via `Ngtcp2::Error.check!`:
-
-```crystal
-begin
-  rv = connection.read_packet(path, packet_data, timestamp)
-  Ngtcp2::Error.check!(rv, "read_packet")
-rescue ex : Ngtcp2::CryptoError
-  puts "Crypto error: #{ex.message}"
-rescue ex : Ngtcp2::FlowControlError
-  puts "Flow control error: #{ex.message}"
-rescue ex : Ngtcp2::StreamError
-  puts "Stream error: #{ex.message}"
-rescue ex : Ngtcp2::ProtocolError
-  puts "Protocol violation: #{ex.message}"
-rescue ex : Ngtcp2::Error
-  puts "General ngtcp2 error: #{ex.message} (fatal: #{ex.fatal?})"
+client.run { client.connection.handshake_completed? }
+client.send(client.connection.open_bidi_stream, "hello".to_slice)
+client.run { done }
+client.close
+until server_socket.closed?
+  sleep 10.milliseconds
 end
 ```
 
-### Logging
+It prints:
 
-The library uses Crystal's `Log` module for structured logging. Configure logging per-class:
+```text
+HELLO
+The client left: Application error 0x0: bye
+```
+
+A real server has many connections per socket. It finds the one a packet is for by
+the packet's destination connection ID, which `Ngtcp2::Packet.decode_version_cid`
+returns, and answers packets without a connection: see `Ngtcp2::Packet`. Connection
+IDs come and go; `on_new_connection_id` and `on_connection_id_removed` tell.
+`tools/support/endpoint.cr` is a small example that does all of this.
+
+### Errors
+
+Methods raise a subclass of `Ngtcp2::Error` when something is wrong with the
+connection. `Ngtcp2::CloseInfo.for` knows whether to tell the peer, and what.
 
 ```crystal
-Log.setup do |c|
-  c.bind "ngtcp2.*", :debug, Log::IOBackend.new
-  c.bind "ngtcp2.connection", :info, Log::IOBackend.new
-  c.bind "ngtcp2.stream", :debug, Log::IOBackend.new
+def receive(connection : Ngtcp2::Connection, path : Ngtcp2::Path, packet : Bytes, buffer : Bytes) : Int32
+  connection.read_packet(path, packet)
+  0
+rescue error : Ngtcp2::Error
+  # Raised again by every packet that comes for a closed connection. The peer
+  # should get the close again, from time to time.
+  close = Ngtcp2::CloseInfo.for(error)
+  close ? connection.write_close(buffer, close) : 0
 end
 ```
 
-## API Documentation
+After an error the connection can only be closed and destroyed, except that wrong
+arguments and wrong order (`ArgumentError`, `Ngtcp2::InvalidStateError`) do no harm.
 
-The library provides comprehensive documentation in the source code. Generate API docs with:
+### Trusting certificates
 
-```bash
-crystal docs
+Clients verify that the certificate of the server is for the `server_name`, and
+issued by an authority that the `OpenSSL::SSL::Context::Client` trusts. To trust
+particular certificates instead, give `Ngtcp2::ClientTLS` a verifier:
+
+```crystal
+fingerprint = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".hexbytes
+tls = Ngtcp2::ClientTLS.new(alpn: {"h3"}, verifier: ->(certificate : Ngtcp2::Certificate) {
+  certificate.fingerprint == fingerprint
+})
 ```
 
-Then open `docs/index.html` in your browser.
+Set the context's `verify_mode` to `NONE` to trust anyone. Both also allow
+connections without a `server_name`.
+
+## Rules
+
+- **Stream data must not change** after `#write_stream` took it, until
+  `on_stream_data_acked` or `on_stream_close` says that the peer has it. It is not
+  copied.
+- **One fiber at a time.** A connection is not thread safe: use it from one fiber,
+  or guard it with a lock. Different connections can be used in parallel, also when
+  they share `ClientTLS`, `ServerTLS`, `Callbacks`, `Settings`, `TransportParams`
+  and `TokenSecret`, as long as nobody changes those.
+- **Callbacks must not block**, and cannot read or write packets. They run inside
+  of the method that caused the event.
+- Destroy connections when they are over. The garbage collector does so too, but
+  does not know how much memory they take: about 100 KB each.
+
+## Limitations
+
+- No Windows, no static linking.
+- TLS is OpenSSL's only; ngtcp2's other backends are not bound.
+- Not bound: external pre-shared keys, client certificates after the handshake (QUIC
+  has none), and writing several packets at once for UDP segmentation offload.
 
 ## Development
 
-### Setup
-
-```bash
-# Install dependencies (note: postinstall won't run for main project)
+```sh
 shards install
-
-# Build required libraries (run manually for local development)
-./scripts/build-ngtcp2.sh
-
-# Check what was detected
-cat ext/build-config
-
-# Run tests
+scripts/build-ngtcp2.sh      # shards does this for dependencies only
 crystal spec
-
-# Run linter
-crystal tool format --check
-
-# Format code
-crystal tool format
+crystal tool format --check src spec tools
+ameba src spec tools
 ```
 
-### Build Configuration
+The specs run connections over an in-memory network with virtual time. They
+compare every function, struct, constant and callback of the bindings with the C
+headers of the libraries in use, for which they need a C compiler (`CC`). They
+also run the examples in this file and in the documentation.
 
-The `ext/build-config` file is auto-generated and contains:
-- `OPENSSL_STATIC=true/false` - Whether static OpenSSL was built
-- `NGTCP2_STATIC=true/false` - Whether bundled shared ngtcp2 was built
-- Path information for bundled libraries (if built)
-
-This file is read at compile time to determine which libraries to link.
-
-### Running Tests
-
-The test suite covers:
-- FFI bindings validation
-- Wrapper class behavior
-- Error handling
-- Memory management
-- Callback dispatch
-
-```bash
-crystal spec
-```
-
-### Project Structure
-
-```
-src/
-  ngtcp2/
-    lib_ngtcp2.cr        # Low-level FFI bindings to libngtcp2
-    lib_crypto_ossl.cr   # OpenSSL crypto bindings
-    lib_ssl_ext.cr       # SSL extension bindings
-    connection.cr        # Connection wrapper
-    stream.cr            # Stream wrapper
-    callbacks.cr         # Callback dispatch system
-    settings.cr          # Settings wrapper
-    transport_params.cr  # Transport parameters
-    ssl.cr               # SSL wrapper
-    crypto_context.cr    # Crypto context management
-    crypto_token.cr      # Token generation/verification
-    crypto_utils.cr      # Crypto utilities
-    error.cr             # Error types and handling
-    connection_id.cr     # Connection ID management
-    packet_info.cr       # Packet metadata and ECN
-    connection_info.cr   # Connection statistics
-    preferred_address.cr # Preferred address support
-    version_info.cr      # Version negotiation
-    path_storage.cr      # Network path storage
-    packet.cr            # Packet handling
-    vec.cr               # Data buffer wrapper
-    ...
-spec/
-  ngtcp2/              # Test suite
-    *_spec.cr
-```
-
-## Performance Considerations
-
-- The library uses lazy logging with block syntax to avoid string allocation when logging is disabled
-- Callbacks are boxed/unboxed using `Memory.box`/`Memory.unbox` for safe FFI interaction
-- Zero-copy operations where possible using `Vec` for data buffers
-- Finalizers ensure proper cleanup of C resources on garbage collection
+| Tool | |
+|---|---|
+| `tools/interop.sh` | tests against [aioquic](https://github.com/aiortc/aioquic) in both directions |
+| `tools/soak.cr` | looks for leaks and data races with connections in several threads |
+| `tools/benchmark.cr` | measures handshakes and throughput |
 
 ## Contributing
 
 1. Fork it (<https://github.com/http-cr/ngtcp2/fork>)
 2. Create your feature branch (`git checkout -b my-new-feature`)
-3. Write tests for your changes
-4. Ensure all tests pass (`crystal spec`)
-5. Format your code (`crystal tool format`)
-6. Commit your changes (`git commit -am 'Add some feature'`)
-7. Push to the branch (`git push origin my-new-feature`)
-8. Create a new Pull Request
+3. Commit your changes with specs (`git commit -am 'Add some feature'`)
+4. Push to the branch (`git push origin my-new-feature`)
+5. Create a new pull request
 
 ## Contributors
 
@@ -335,15 +294,5 @@ spec/
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- [ngtcp2](https://github.com/ngtcp2/ngtcp2) - The underlying C library
-- [nghttp3](https://github.com/ngtcp2/nghttp3) - HTTP/3 implementation (future integration)
-
-## Resources
-
-- [QUIC RFC 9000](https://www.rfc-editor.org/rfc/rfc9000.html) - QUIC Protocol Specification
-- [ngtcp2 Documentation](https://nghttp2.org/ngtcp2/) - Upstream library documentation
-- [QUIC Working Group](https://quicwg.org/) - IETF QUIC standardization
+MIT, see [LICENSE](LICENSE). ngtcp2 is under the MIT license, and OpenSSL under the
+Apache License 2.0.
