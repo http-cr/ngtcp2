@@ -285,10 +285,10 @@ module Ngtcp2
       flags : UInt8
     end
 
-    # `NGTCP2_ALIGN(8)` in the header.
-    struct PktInfo
+    # A struct with `NGTCP2_ALIGN(8)` in the header.
+    union PktInfo
       ecn : ECN
-      padding : UInt8[7]
+      alignment : UInt64
     end
 
     struct PktStatelessReset2

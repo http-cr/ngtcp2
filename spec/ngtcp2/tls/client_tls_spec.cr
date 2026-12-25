@@ -40,7 +40,8 @@ describe Ngtcp2::ClientTLS do
       end
     end
 
-    {"bank.example", "a.b.wild.example", "wild.example", "127.0.0.2", "::2"}.each do |name|
+    # RFC 9525 section 6.3 has no use for wildcards that are only part of a label.
+    {"bank.example", "a.b.wild.example", "wild.example", "www1.partial.example", "127.0.0.2", "::2"}.each do |name|
       it "rejects a certificate that is not for #{name}" do
         error, close = fail_handshake(Pair.new(server_name: name))
         error.should be_a(Ngtcp2::CertificateError)

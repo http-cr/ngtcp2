@@ -1,7 +1,7 @@
 require "../../spec_helper"
 require "wait_group"
 
-# Runs the block in *count* threads at once, and returns their results.
+# Runs the block *count* times in parallel, and returns their results.
 private def in_parallel(count : Int32, &block : Int32 -> T) : Array(T) forall T
   results = Array(T | Exception | Nil).new(count, nil)
   work = ->(index : Int32) do
@@ -16,12 +16,11 @@ private def in_parallel(count : Int32, &block : Int32 -> T) : Array(T) forall T
     contexts = Array.new(count) { |index| Fiber::ExecutionContext::Isolated.new("spec-#{index}") { work.call(index); done.done } }
     done.wait
     contexts.each(&.wait)
-  {% elsif flag?(:preview_mt) %}
+  {% else %}
+    # In parallel with -Dpreview_mt. Otherwise programs have only one thread.
     done = WaitGroup.new(count)
     count.times { |index| spawn { work.call(index); done.done } }
     done.wait
-  {% else %}
-    Array.new(count) { |index| Thread.new { work.call(index) } }.each(&.join)
   {% end %}
   results.map { |result| result.is_a?(Exception) ? raise(result) : result.as(T) }
 end

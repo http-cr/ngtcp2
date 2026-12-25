@@ -66,7 +66,7 @@ module ABI
   }
 
   # Members added by the bindings to describe padding.
-  PADDING = {"PktInfo.padding"}
+  PADDING = {"PktInfo.alignment"}
 
   OPENSSL_CONSTANTS = {
     "CTRL_SET_TLSEXT_HOSTNAME"        => "SSL_CTRL_SET_TLSEXT_HOSTNAME",
@@ -177,7 +177,7 @@ module ABI
     %(_Static_assert((long long)(#{left}) == #{right.to_i64!}LL, "#{left.gsub('"', "'")}");\n)
   end
 
-  # Size of every struct, and size and offset of every member.
+  # Size and alignment of every struct, and size and offset of every member.
   # A Proc in a struct is a plain function pointer to C.
   def self.layouts : String
     String.build do |code|
@@ -187,6 +187,7 @@ module ABI
           {% if type.is_a?(TypeNode) && !type.instance_vars.empty? && type.class? == false %}
             c_name = STRUCTS[{{ name.stringify }}]
             code << equal("sizeof(#{c_name})", sizeof({{ type }}))
+            code << equal("_Alignof(#{c_name})", alignof({{ type }}))
             {% for member in type.instance_vars %}
               unless PADDING.includes?({{ "#{name}.#{member.name}" }})
                 code << equal("sizeof(((#{c_name} *)0)->{{ member.name }})", {{ member.type <= Proc ? 8 : "sizeof(#{member.type})".id }})

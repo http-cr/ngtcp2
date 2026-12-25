@@ -93,7 +93,7 @@ describe Ngtcp2::Connection do
       pair.destroy
     end
 
-    it "frees all memory" do
+    it "frees all memory", tags: "memory" do
       client_tls, server_tls = Fixtures.client_tls, Fixtures.server_tls
       growth = NativeHeap.growth(100) do
         Pair.connected(client_tls: client_tls, server_tls: server_tls).destroy
@@ -105,7 +105,7 @@ describe Ngtcp2::Connection do
 
   describe "garbage collection" do
     {false, true}.each do |cycle|
-      it "frees abandoned connections #{cycle ? "in" : "without"} reference cycles" do
+      it "frees abandoned connections #{cycle ? "in" : "without"} reference cycles", tags: "memory" do
         client_tls, server_tls = Fixtures.client_tls, Fixtures.server_tls
         growth = NativeHeap.growth(200) { abandon_pair(client_tls, server_tls, cycle: cycle) }
         # A few may remain visible to the conservative collector.

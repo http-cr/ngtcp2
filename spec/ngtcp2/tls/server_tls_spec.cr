@@ -56,11 +56,35 @@ describe Ngtcp2::ServerTLS do
       Ngtcp2::ServerTLS.new(context, alpn: Fixtures::ALPN)
     end
 
-    it "are verified and available" do
+    client_tls = -> do
       context = Fixtures.client_context
       context.certificate_chain = "#{Fixtures::DIRECTORY}/client.crt"
       context.private_key = "#{Fixtures::DIRECTORY}/client.key"
-      Pair.open(client_tls: Ngtcp2::ClientTLS.new(context, alpn: Fixtures::ALPN), server_tls: server_tls.call) do |pair|
+      Ngtcp2::ClientTLS.new(context, alpn: Fixtures::ALPN)
+    end
+
+    # Session tickets contain the certificate of the client, which makes them
+    # span packets. OpenSSL then wants more, unless it finds an old error.
+    it "do not mind errors that others left behind in OpenSSL's queue" do
+      poison = -> do
+        garbage = Bytes[1, 2, 3]
+        pointer = garbage.to_unsafe
+        Ngtcp2::LibOpenSSLExt.d2i_session(nil, pointerof(pointer), garbage.size).null?.should be_true
+        Ngtcp2::LibOpenSSLExt.err_peek_last_error.should_not eq 0
+      end
+      tickets = 0
+      callbacks = Ngtcp2::Callbacks.new.on_session_ticket { tickets += 1 }
+      pair = Pair.new(callbacks, client_tls: client_tls.call, server_tls: server_tls.call)
+      pair.drop = ->(_from_client : Bool, _data : Bytes) { poison.call; false }
+      poison.call
+      pair.handshake
+      tickets.should eq 2
+      pair.destroy
+      Ngtcp2::LibOpenSSLExt.err_clear_error
+    end
+
+    it "are verified and available" do
+      Pair.open(client_tls: client_tls.call, server_tls: server_tls.call) do |pair|
         pair.server.peer_certificate.should_not(be_nil).der.should eq Fixtures.der("client")
       end
       Pair.open(&.server.peer_certificate.should(be_nil))

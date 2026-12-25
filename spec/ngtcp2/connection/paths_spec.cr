@@ -206,4 +206,30 @@ describe Ngtcp2::Connection do
       pair.destroy
     end
   end
+
+  it "marks packets for ECN as long as the marks arrive" do
+    {true, false}.each do |arrive|
+      Pair.open do |pair|
+        marks = [] of Ngtcp2::ECN
+        client_path, server_path = pair.client.path, pair.server.path
+        data = Bytes.new(100_000)
+        id = pair.client.open_bidi_stream
+        until data.empty?
+          pair.now += 1_000_000
+          result = pair.client.write_stream(pair.buffer, id, data, pair.now)
+          data += result.stream_bytes || 0
+          if result.packet?
+            marks << result.ecn
+            pair.server.read_packet(server_path, pair.buffer[0, result.size], pair.now, ecn: arrive ? result.ecn : Ngtcp2::ECN::NotECT)
+          else
+            pair.fire_timers
+          end
+          while (result = pair.server.write_packet(pair.buffer, pair.now)).packet?
+            pair.client.read_packet(client_path, pair.buffer[0, result.size], pair.now)
+          end
+        end
+        marks.last.should eq(arrive ? Ngtcp2::ECN::ECT0 : Ngtcp2::ECN::NotECT)
+      end
+    end
+  end
 end

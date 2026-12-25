@@ -2,7 +2,7 @@ module Fixtures
   DIRECTORY = "#{__DIR__}/../fixtures"
   ALPN      = {"spec"}
 
-  # Issued by the CA for server.example, *.wild.example, bücher.example,
+  # Issued by the CA for server.example, *.wild.example, www*.partial.example, bücher.example,
   # 127.0.0.1 and ::1.
   def self.server_context(name = "server") : OpenSSL::SSL::Context::Server
     context = OpenSSL::SSL::Context::Server.new

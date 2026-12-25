@@ -16,5 +16,6 @@ issue() { # name subject-alternative-name
 
 key "$tmp/ca.key"
 openssl req -x509 -key "$tmp/ca.key" -subj "/CN=ngtcp2 spec CA" -days 36500 -out ca.crt
-issue server "DNS:server.example,DNS:*.wild.example,DNS:xn--bcher-kva.example,IP:127.0.0.1,IP:::1"
-issue client "DNS:client.example"
+issue server "DNS:server.example,DNS:*.wild.example,DNS:www*.partial.example,DNS:xn--bcher-kva.example,IP:127.0.0.1,IP:::1"
+# Has so many names that a session ticket with it does not fit into a packet.
+issue client "DNS:client.example$(printf ',DNS:client-%02d.example' $(seq 60))"
