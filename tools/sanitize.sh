@@ -20,9 +20,12 @@ if [ "$(uname)" = Linux ]; then
   [ -f "$runtime" ] || runtime="$("$CC" -print-file-name=libclang_rt.asan.so)"
   preload="LD_PRELOAD=$runtime"
   flags="$flags -shared-libasan"
+  # The libraries need it, and the linker wants to see for itself.
+  link_flags="-Wl,-rpath-link,$(dirname "$runtime")"
 else
   runtime="$("$CC" -print-file-name=libclang_rt.asan_osx_dynamic.dylib)"
   preload="DYLD_INSERT_LIBRARIES=$runtime"
+  link_flags=""
 fi
 [ -f "$runtime" ] || { echo "The AddressSanitizer runtime of $CC was not found" >&2; exit 1; }
 CFLAGS="$flags" scripts/build-ngtcp2.sh
@@ -33,9 +36,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work" spec/sanitize_all.cr' EXIT
 # Not the examples of the documentation, which run the compiler.
 printf 'require "./ngtcp2_spec"\nrequire "./ngtcp2/**"\n' > spec/sanitize_all.cr
-crystal build tools/asan_control.cr -o "$work/control"
-crystal build spec/sanitize_all.cr -o "$work/specs"
-crystal build tools/soak.cr -o "$work/soak"
+crystal build tools/asan_control.cr --link-flags "$link_flags" -o "$work/control"
+crystal build spec/sanitize_all.cr --link-flags "$link_flags" -o "$work/specs"
+crystal build tools/soak.cr --link-flags "$link_flags" -o "$work/soak"
 
 if env "$preload" "$work/control" > "$work/log" 2>&1 || ! grep -q 'heap-buffer-overflow' "$work/log"; then
   cat "$work/log"

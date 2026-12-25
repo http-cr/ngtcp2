@@ -61,8 +61,8 @@ verify_sha256() {
 
 # fetch URL SHA256 DIRECTORY: downloads, verifies, and only then unpacks.
 fetch() {
-  local url="$1" sha256="$2" directory="$3"
-  local archive="$EXT/download/$(basename "$url")"
+  local url="$1" sha256="$2" directory="$3" archive
+  archive="$EXT/download/$(basename "$url")"
   mkdir -p "$EXT/download"
   if [ ! -f "$archive" ]; then
     require_command curl "to download $url"
