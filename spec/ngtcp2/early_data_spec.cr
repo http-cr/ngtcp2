@@ -111,6 +111,20 @@ describe "session resumption" do
     end
   end
 
+  it "is refused by a server on which something else changed that early data relies on" do
+    context = Fixtures.server_context
+    tls = {"a", "a", "b"}.map do |settings|
+      Ngtcp2::ServerTLS.new(context, alpn: Fixtures::ALPN, early_data: true, early_data_context: settings.to_slice)
+    end
+    {tls[1] => true, tls[2] => false}.each do |other, accepted|
+      resume(ticket_from(tls[0]), other) do |pair|
+        pair.handshake
+        pair.client.early_data_status.accepted?.should eq accepted
+        pair.client.session_resumed?.should eq accepted
+      end
+    end
+  end
+
   it "does not send early data unless asked to" do
     tls = Fixtures.server_tls(early_data: true)
     resume(ticket_from(tls), tls, early_data: false) do |pair|

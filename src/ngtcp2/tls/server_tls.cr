@@ -35,9 +35,16 @@ module Ngtcp2
   # server with the same ticket keys cannot know; so act on early data only if
   # doing it twice is harmless. For this OpenSSL keeps up to 20480 sessions, or
   # about 20 MB, per context.
+  #
+  # Clients that send early data act on what they remember from the connection before.
+  # *early_data_context* is what the server announced at the level of the application,
+  # for example the settings of HTTP/3: sessions cannot be resumed after it changed. That
+  # matters if ticket keys outlive the server. For limits of the transport this is so
+  # anyway.
   class ServerTLS < TLS
     getter? early_data : Bool
 
+    @early_data_context : Bytes
     @hosts = {} of String => OpenSSL::SSL::Context::Server
     # Makes sessions of hosts useless to other servers with the same context,
     # because they can have another idea of what clients of the host must present.
@@ -45,8 +52,9 @@ module Ngtcp2
 
     # Raises `ArgumentError` if a name in *hosts* is not a DNS name.
     def initialize(context : OpenSSL::SSL::Context::Server, *, alpn : Enumerable(String), @early_data : Bool = false,
-                   hosts : Hash(String, OpenSSL::SSL::Context::Server)? = nil)
+                   hosts : Hash(String, OpenSSL::SSL::Context::Server)? = nil, early_data_context : Bytes = Bytes.empty)
       super(context, alpn)
+      @early_data_context = early_data_context.dup
       hosts.try &.each do |name, host|
         @hosts[ServerTLS.normalize_host(name)] = host
         install_callbacks(host)
@@ -95,6 +103,8 @@ module Ngtcp2
       session_context.write_bytes(version, IO::ByteFormat::BigEndian)
       params.write_early_data_context(session_context)
       @alpn.each { |protocol| session_context << protocol << '\0' }
+      session_context << '\0'
+      session_context.write(@early_data_context)
       session_context.to_slice
     end
 
