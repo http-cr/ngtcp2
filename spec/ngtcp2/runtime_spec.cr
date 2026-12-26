@@ -32,4 +32,11 @@ describe Ngtcp2::Runtime do
     Ngtcp2::Runtime.same_method?(LibSSL.tls_method.as(Void*)).should be_true
     Ngtcp2::Runtime.same_method?(Pointer(Void).new(16_u64)).should be_false
   end
+
+  it "checks for runtime symbols in libngtcp2" do
+    ref = (->Ngtcp2::LibNgtcp2.conn_del).pointer
+    Ngtcp2::Runtime.has_symbol?(ref, "ngtcp2_conn_del").should be_true
+    Ngtcp2::Runtime.has_symbol?(ref, "ngtcp2_symbol_that_does_not_exist").should be_false
+    Ngtcp2::Runtime.has_reset_stream_at?.should eq Ngtcp2.reset_stream_at?
+  end
 end

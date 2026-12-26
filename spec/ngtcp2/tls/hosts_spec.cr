@@ -132,6 +132,66 @@ describe Ngtcp2::ServerTLS do
         pair.client.early_data_status.accepted?.should be_true
       end
     end
+
+    it "does not bypass mTLS when the client switches SNI after a HelloRetryRequest" do
+      # Force a HelloRetryRequest: client prefers P-384 (sending its key share),
+      # while server only accepts X25519.
+      set_groups_list = 92 # SSL_CTRL_SET_GROUPS_LIST
+      main = strict_context
+      lax = Fixtures.server_context
+      client_ctx = Fixtures.client_context
+      LibSSL.ssl_ctx_ctrl(main, set_groups_list, 0, "X25519".to_unsafe.as(Void*)).should eq 1
+      LibSSL.ssl_ctx_ctrl(lax, set_groups_list, 0, "X25519".to_unsafe.as(Void*)).should eq 1
+      LibSSL.ssl_ctx_ctrl(client_ctx, set_groups_list, 0, "P-384:X25519".to_unsafe.as(Void*)).should eq 1
+
+      tls = server(main, {"a.wild.example" => lax})
+      client_tls = Ngtcp2::ClientTLS.new(client_ctx, alpn: Fixtures::ALPN)
+      pair = Pair.new(client_tls: client_tls, server_tls: tls, server_name: "a.wild.example")
+      # First ClientHello goes to the lax host; switch SNI before the client
+      # reads the server's HelloRetryRequest and generates ClientHello #2.
+      pair.transmit(from_client: true)
+      LibSSL.ssl_ctrl(pair.client.@native.ssl, Ngtcp2::LibOpenSSLExt::CTRL_SET_TLSEXT_HOSTNAME, 0, "server.example".to_unsafe.as(Void*)).should eq 1
+      expect_raises(Ngtcp2::CertificateError) { pair.handshake }.alert.should eq 116
+      pair.destroy
+
+      # Same attack when host selection uses `on_server_name`.
+      hook_main = strict_context
+      hook_lax = Fixtures.server_context
+      LibSSL.ssl_ctx_ctrl(hook_main, set_groups_list, 0, "X25519".to_unsafe.as(Void*)).should eq 1
+      LibSSL.ssl_ctx_ctrl(hook_lax, set_groups_list, 0, "X25519".to_unsafe.as(Void*)).should eq 1
+      Ngtcp2::ServerTLS.new(hook_lax, alpn: Fixtures::ALPN)
+      hook_main.on_server_name { |name| hook_lax if name == "a.wild.example" }
+      hook_tls = Ngtcp2::ServerTLS.new(hook_main, alpn: Fixtures::ALPN)
+      hook_pair = Pair.new(client_tls: client_tls, server_tls: hook_tls, server_name: "a.wild.example")
+      hook_pair.transmit(from_client: true)
+      LibSSL.ssl_ctrl(hook_pair.client.@native.ssl, Ngtcp2::LibOpenSSLExt::CTRL_SET_TLSEXT_HOSTNAME, 0, "server.example".to_unsafe.as(Void*)).should eq 1
+      expect_raises(Ngtcp2::CryptoError) { hook_pair.handshake }
+      hook_pair.destroy
+    end
+
+    it "keeps host ALPN and mTLS working when alpn_protocol= is set on a host context afterwards" do
+      {"h2", Fixtures::ALPN.first}.each do |other_alpn|
+        host = strict_context
+        tls = server(Fixtures.server_context, {"server.example" => host})
+        host.alpn_protocol = other_alpn
+
+        reject 116, tls
+        Pair.open(server_tls: tls, client_tls: client_with_certificate) do |pair|
+          pair.client.alpn.should eq Fixtures::ALPN.first
+          pair.server.peer_certificate.should_not(be_nil).der.should eq Fixtures.der("client")
+        end
+      end
+    end
+
+    it "does not silently skip mTLS when an on_server_name hook returns a context with stdlib ALPN" do
+      host = strict_context
+      host.alpn_protocol = Fixtures::ALPN.first
+      main = Fixtures.server_context
+      main.on_server_name { |name| host if name == "server.example" }
+      tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
+
+      reject 116, tls
+    end
   end
 
   describe ".requested_name" do

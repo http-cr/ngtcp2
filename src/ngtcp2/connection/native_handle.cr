@@ -17,6 +17,10 @@ module Ngtcp2
       TLS.openssl_error("Creating an SSL object failed") if @ssl.null?
       @ossl = Pointer(LibNgtcp2Crypto::OsslCtx).null
       @ref = LibC.malloc(sizeof(NativeRef)).as(NativeRef*)
+      if @ref.null?
+        LibSSL.ssl_free(@ssl)
+        raise RuntimeError.new("Allocating ngtcp2 connection state failed")
+      end
       ref = NativeRef.new
       conn_ref = LibNgtcp2Crypto::ConnRef.new
       conn_ref.get_conn = ->NativeHandle.get_conn(LibNgtcp2Crypto::ConnRef*)

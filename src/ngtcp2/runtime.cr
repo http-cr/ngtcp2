@@ -19,6 +19,26 @@ module Ngtcp2
       unless LibNgtcp2Crypto.ossl_init == 0
         raise IncompatibleLibraryError.new("libngtcp2_crypto_ossl failed to initialize")
       end
+      {% if Link::RESET_STREAM_AT %}
+        unless has_reset_stream_at?
+          raise IncompatibleLibraryError.new("Compiled with RESET_STREAM_AT support, but the loaded libngtcp2 lacks ngtcp2_conn_shutdown_stream_write_at; run scripts/build-ngtcp2.sh")
+        end
+      {% end %}
+    end
+
+    def self.has_reset_stream_at? : Bool
+      has_symbol?((->LibNgtcp2.conn_del).pointer, "ngtcp2_conn_shutdown_stream_write_at")
+    end
+
+    def self.has_symbol?(reference : Void*, symbol : String) : Bool
+      return true if LibC.dladdr(reference, out info) == 0
+      library = LibC.dlopen(info.dli_fname, LibC::RTLD_LAZY)
+      return true if library.null?
+      begin
+        !LibC.dlsym(library, symbol).null?
+      ensure
+        LibC.dlclose(library)
+      end
     end
 
     def self.check_openssl_version(version : UInt64) : Nil

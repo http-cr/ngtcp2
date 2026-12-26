@@ -234,17 +234,24 @@ module Ngtcp2
       conn = Pointer(LibNgtcp2::Conn).null
       dcid_native, scid_native = dcid.to_native, scid.to_native
       constructor = server? ? ->LibNgtcp2.conn_server_new : ->LibNgtcp2.conn_client_new
-      status = constructor.call(pointerof(conn), pointerof(dcid_native), pointerof(scid_native), @send_path.to_unsafe, version,
-        LibNgtcp2::CALLBACKS_VERSION, pointerof(callbacks), LibNgtcp2::SETTINGS_VERSION, pointerof(settings),
-        LibNgtcp2::TRANSPORT_PARAMS_VERSION, pointerof(params), Pointer(LibNgtcp2::Mem).null, user_data)
-      @native.conn = conn unless conn.null?
-      if failure = @failure
-        raise failure
+      status = 0
+      # `ngtcp2_conn_*_new` can invoke `qlog_write` before `conn` is assigned.
+      @depth += 1
+      begin
+        status = constructor.call(pointerof(conn), pointerof(dcid_native), pointerof(scid_native), @send_path.to_unsafe, version,
+          LibNgtcp2::CALLBACKS_VERSION, pointerof(callbacks), LibNgtcp2::SETTINGS_VERSION, pointerof(settings),
+          LibNgtcp2::TRANSPORT_PARAMS_VERSION, pointerof(params), Pointer(LibNgtcp2::Mem).null, user_data)
+        @native.conn = conn unless conn.null?
+      ensure
+        @depth -= 1
+        release if @depth == 0 && @destroy_requested
       end
+      raise_failure
       raise LibraryError.for(status) unless status == 0
     end
 
     protected def offer_early_data(ticket : SessionTicket) : Nil
+      return if destroyed?
       params = ticket.transport_params
       unless LibNgtcp2.conn_decode_and_set_0rtt_transport_params(@native.conn, params, params.size) == 0
         raise ArgumentError.new("Invalid transport parameters in session ticket")
@@ -311,6 +318,7 @@ module Ngtcp2
 
     private def conn : LibNgtcp2::Conn*
       raise DestroyedError.new if destroyed?
+      raise InvalidStateError.new("Connection is still being initialized") if @native.conn.null?
       @native.conn
     end
 

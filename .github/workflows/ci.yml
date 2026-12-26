@@ -82,6 +82,18 @@ jobs:
         run: |
           env ${{ matrix.env }} scripts/build-ngtcp2.sh
           for setting in ${{ matrix.expect }}; do grep -qx "$setting" ext/build-config; done
+      - name: Run upstream ngtcp2 C tests
+        if: contains(matrix.expect, 'NGTCP2=bundled') && matrix.crystal == 'latest' && runner.os == 'Linux'
+        run: |
+          cmake -S ext/ngtcp2 -B ext/ngtcp2/build-test \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DOPENSSL_ROOT_DIR="$PWD/ext/install" \
+            -DOPENSSL_USE_STATIC_LIBS=OFF \
+            -DENABLE_OPENSSL=ON \
+            -DENABLE_LIB_ONLY=ON \
+            -DBUILD_TESTING=ON
+          cmake --build ext/ngtcp2/build-test --target check --parallel "$(nproc)"
+          rm -rf ext/ngtcp2/build-test
       - name: Run the specs
         run: crystal spec --warnings=all --error-on-warnings ${{ matrix.flags }}
       - name: Build the tools

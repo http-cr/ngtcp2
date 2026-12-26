@@ -226,5 +226,31 @@ describe Ngtcp2::Connection do
       lines.first.should start_with "I0"
       lines.none?(&.ends_with?('\n')).should be_true
     end
+
+    it "rejects connection queries and defers destroy during the initial qlog callback" do
+      saw_invalid = false
+      client_callbacks = Ngtcp2::Callbacks.new.on_qlog do |connection, _, _|
+        unless saw_invalid
+          expect_raises(Ngtcp2::InvalidStateError, "initialized") { connection.stats }
+          expect_raises(Ngtcp2::InvalidStateError, "initialized") { connection.original_destination_connection_id }
+          saw_invalid = true
+        end
+      end
+      pair = Pair.new(client_callbacks)
+      saw_invalid.should be_true
+      pair.destroy
+
+      destroyed_in_qlog = false
+      destroy_callbacks = Ngtcp2::Callbacks.new.on_qlog do |connection, _, _|
+        unless destroyed_in_qlog
+          destroyed_in_qlog = true
+          connection.destroy
+        end
+      end
+      connection = unconnected_client(destroy_callbacks)
+      destroyed_in_qlog.should be_true
+      connection.destroyed?.should be_true
+      connection.destroy
+    end
   end
 end

@@ -33,6 +33,7 @@ module Ngtcp2
     AD_BAD_CERTIFICATE                    =  42
     AD_INTERNAL_ERROR                     =  80
     AD_MISSING_EXTENSION                  = 109
+    AD_CERTIFICATE_REQUIRED               = 116
     AD_NO_APPLICATION_PROTOCOL            = 120
 
     EX_INDEX_SSL = 0
@@ -68,6 +69,7 @@ module Ngtcp2
     # Unlike most of OpenSSL, returns 0 on success.
     fun set_alpn_protos = SSL_set_alpn_protos(ssl : LibSSL::SSL, protos : UInt8*, protos_len : LibC::UInt) : LibC::Int
     fun set_verify = SSL_set_verify(s : LibSSL::SSL, mode : LibC::Int, callback : VerifyCallback)
+    fun get_verify_mode = SSL_get_verify_mode(s : LibSSL::SSL) : LibC::Int
     fun set1_param = SSL_set1_param(ssl : LibSSL::SSL, vpm : LibCrypto::X509VerifyParam) : LibC::Int
     fun get_ssl_ctx = SSL_get_SSL_CTX(ssl : LibSSL::SSL) : LibSSL::SSLContext
     fun get_ex_new_index = CRYPTO_get_ex_new_index(class_index : LibC::Int, argl : LibC::Long, argp : Void*, new_func : ExNew*, dup_func : ExDup*, free_func : ExFree*) : LibC::Int

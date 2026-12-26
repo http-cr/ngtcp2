@@ -49,6 +49,7 @@ module Ngtcp2
     # Makes sessions of hosts useless to other servers with the same context,
     # because they can have another idea of what clients of the host must present.
     @hosts_id : Bytes = Random::Secure.random_bytes(16)
+    @callback_lock = Sync::Mutex.new
 
     # Raises `ArgumentError` if a name in *hosts* is not a DNS name.
     def initialize(context : OpenSSL::SSL::Context::Server, *, alpn : Enumerable(String), @early_data : Bool = false,
@@ -63,8 +64,10 @@ module Ngtcp2
     end
 
     private def install_callbacks(context : OpenSSL::SSL::Context) : Nil
-      LibOpenSSLExt.ctx_set_client_hello_cb(context, ->TLSCallbacks.client_hello(LibSSL::SSL, LibC::Int*, Void*), nil)
-      LibSSL.ssl_ctx_set_alpn_select_cb(context, ->TLSCallbacks.select_alpn(LibSSL::SSL, UInt8**, UInt8*, UInt8*, LibC::Int, Void*), context.@alpn_protocol)
+      @callback_lock.synchronize do
+        LibOpenSSLExt.ctx_set_client_hello_cb(context, ->TLSCallbacks.client_hello(LibSSL::SSL, LibC::Int*, Void*), nil)
+        LibSSL.ssl_ctx_set_alpn_select_cb(context, ->TLSCallbacks.select_alpn(LibSSL::SSL, UInt8**, UInt8*, UInt8*, LibC::Int, Void*), context.@alpn_protocol)
+      end
     end
 
     # :nodoc:
@@ -121,9 +124,15 @@ module Ngtcp2
       digest = Digest::SHA256.new
       digest << session_context << (name ? "\1#{name}\0" : "\0")
       if name && (host = host_context(name))
+        install_callbacks(host)
         LibSSL.ssl_set_ssl_ctx(ssl, host)
         digest << @hosts_id
+      else
+        # Restore the main context in case an earlier ClientHello (before a
+        # HelloRetryRequest) switched to a host context.
+        LibSSL.ssl_set_ssl_ctx(ssl, @context)
       end
+      adopt_context(ssl)
       id = digest.final
       unless LibOpenSSLExt.set_session_id_context(ssl, id, id.size) == 1
         TLS.openssl_error("Setting the session ID context failed")
@@ -137,11 +146,12 @@ module Ngtcp2
     # :nodoc:
     #
     # Verifies clients as the present context of *ssl* wants, which is that of a
-    # host, or was chosen by an `OpenSSL::SSL::Context::Server#on_server_name`
-    # hook. OpenSSL takes over the certificate and the authorities by itself.
+    # host, the main context (including after switching back across a
+    # HelloRetryRequest), or one chosen by an
+    # `OpenSSL::SSL::Context::Server#on_server_name` hook. OpenSSL takes over
+    # the certificate and the authorities by itself.
     def adopt_context(ssl : LibSSL::SSL) : Nil
       context = LibOpenSSLExt.get_ssl_ctx(ssl)
-      return if context == @context.to_unsafe
       LibOpenSSLExt.set_verify(ssl, LibSSL.ssl_ctx_get_verify_mode(context), nil)
       unless LibOpenSSLExt.set1_param(ssl, LibOpenSSLExt.ctx_get0_param(context)) == 1
         TLS.openssl_error("Verifying the client like the host failed")

@@ -38,7 +38,7 @@ describe Ngtcp2::TLS do
       set.call if before
       client_tls = {"a", "b"}.map { |alpn| Ngtcp2::ClientTLS.new(client, alpn: {alpn}) }
       server_tls = {"a", "b"}.map { |alpn| Ngtcp2::ServerTLS.new(server, alpn: {alpn}) }
-      # Such as `HTTP::Server#bind_tls` does.
+      # For example, when an application configures ALPN for TCP after creating ServerTLS.
       set.call unless before
 
       2.times do |i|

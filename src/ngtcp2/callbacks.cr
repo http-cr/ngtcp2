@@ -194,11 +194,13 @@ module Ngtcp2
     # Block arguments: connection, ticket.
     event session_ticket, Connection, SessionTicket
 
-    # A piece of the qlog trace of the connection. The last one is written when
-    # the connection is destroyed.
+    # A piece of the qlog trace of the connection. The first one is written while
+    # the connection is being constructed, and the last one when it is destroyed.
     #
     # Block arguments: connection, data, valid only during the callback, whether
-    # this is the end. Nothing can be done with the connection at the end.
+    # this is the end. Connection methods cannot be used during the first or last
+    # call (`InvalidStateError` / `DestroyedError`), though `Connection#destroy`
+    # may be called and takes effect once construction finishes.
     event qlog, Connection, Bytes, Bool
 
     # A line of ngtcp2's debug log.

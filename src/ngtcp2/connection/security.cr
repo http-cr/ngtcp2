@@ -72,6 +72,23 @@ module Ngtcp2
         LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_NO_APPLICATION_PROTOCOL.to_u8)
         raise CryptoError.new(LibOpenSSLExt::AD_NO_APPLICATION_PROTOCOL.to_u8)
       end
+      # Defense in depth: ensure the final SSL_CTX's client verification mode was
+      # actually applied (for example, if an `on_server_name` hook switched to a
+      # context whose ALPN callback bypassed `TLSCallbacks.select_alpn`).
+      if server?
+        context = LibOpenSSLExt.get_ssl_ctx(@native.ssl)
+        expected_mode = LibSSL.ssl_ctx_get_verify_mode(context)
+        actual_mode = LibOpenSSLExt.get_verify_mode(@native.ssl)
+        if expected_mode.value != actual_mode
+          if expected_mode.fail_if_no_peer_cert? && peer_certificate.nil?
+            LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8)
+            raise CertificateError.new(LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8, "certificate required")
+          elsif expected_mode.peer?
+            LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8)
+            raise CryptoError.new(LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8, "client verification mode was not applied")
+          end
+        end
+      end
       if @early_data_offered && LibOpenSSLExt.get_early_data_status(@native.ssl) != LibOpenSSLExt::EARLY_DATA_ACCEPTED
         # Calls back.
         LibNgtcp2.conn_tls_early_data_rejected(conn)

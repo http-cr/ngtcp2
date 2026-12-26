@@ -3,7 +3,7 @@ as in draft-ietf-quic-reliable-stream-reset-11. ngtcp2 does not have it yet:
 https://github.com/ngtcp2/ngtcp2/issues/1097. Also adds
 ngtcp2_conn_get_stream_rx_last_offset, which tells the final size of streams.
 
-The part of the change that concerns the library, without tests and documentation.
+The library changes and updates to affected upstream tests.
 Applied by scripts/build-ngtcp2.sh. Under the license of ngtcp2 (MIT).
 
 diff --git a/lib/includes/ngtcp2/ngtcp2.h b/lib/includes/ngtcp2/ngtcp2.h
@@ -1400,3 +1400,87 @@ index 0ea85edb..2b32a22c 100644
 +size_t ngtcp2_transport_paramslen_version(int transport_params_version);
 +
  #endif /* !defined(NGTCP2_TRANSPORT_PARAMS_H) */
+
+--- a/tests/ngtcp2_log_test.c
++++ b/tests/ngtcp2_log_test.c
+@@ -1121,6 +1121,8 @@
+         "max_datagram_frame_size=63",
+         "I00001123 0xdeadbeef cry remote transport_parameters "
+         "grease_quic_bit=1",
++        "I00001123 0xdeadbeef cry remote transport_parameters "
++        "reset_stream_at=0",
+         "I00001123 0xdeadbeef cry remote transport_parameters "
+         "version_information.chosen_version=0x00000001",
+         "I00001123 0xdeadbeef cry remote transport_parameters "
+@@ -1247,6 +1249,8 @@
+         "max_datagram_frame_size=63",
+         "I00001123 0xdeadbeef cry remote transport_parameters "
+         "grease_quic_bit=1",
++        "I00001123 0xdeadbeef cry remote transport_parameters "
++        "reset_stream_at=0",
+       },
+   };
+ 
+--- a/tests/ngtcp2_qlog_test.c
++++ b/tests/ngtcp2_qlog_test.c
+@@ -893,7 +893,8 @@
+     "\"ip\":\"5f6e:ef1a:da56:4f62:e4de:a076:9b21:c62b\","
+     "\"port\":65535}},"
+     "\"max_datagram_frame_size\":4611686018427387903,"
+-    "\"grease_quic_bit\":true}}\n",
++    "\"grease_quic_bit\":true,"
++    "\"reset_stream_at\":false}}\n",
+     (const char *)buf);
+ 
+   /* Check minimum settings.  Note we always write initial_scid
+@@ -924,7 +925,8 @@
+     "\"initial_max_streams_bidi\":4611686018427387903,"
+     "\"initial_max_streams_uni\":4611686018427387903,"
+     "\"max_datagram_frame_size\":4611686018427387903,"
+-    "\"grease_quic_bit\":true}}\n",
++    "\"grease_quic_bit\":true,"
++    "\"reset_stream_at\":false}}\n",
+     (const char *)buf);
+ 
+   /* Preferred address with IPv4 only */
+@@ -972,7 +974,8 @@
+     "\"ip\":\"222.173.240.13\","
+     "\"port\":65535}},"
+     "\"max_datagram_frame_size\":4611686018427387903,"
+-    "\"grease_quic_bit\":true}}\n",
++    "\"grease_quic_bit\":true,"
++    "\"reset_stream_at\":false}}\n",
+     (const char *)buf);
+ 
+   /* Preferred address with IPv6 only */
+@@ -1020,7 +1023,8 @@
+     "\"ip\":\"5f6e:ef1a:da56:4f62:e4de:a076:9b21:c62b\","
+     "\"port\":65535}},"
+     "\"max_datagram_frame_size\":4611686018427387903,"
+-    "\"grease_quic_bit\":true}}\n",
++    "\"grease_quic_bit\":true,"
++    "\"reset_stream_at\":false}}\n",
+     (const char *)buf);
+ }
+ 
+--- a/tests/ngtcp2_transport_params_test.c
++++ b/tests/ngtcp2_transport_params_test.c
+@@ -864,7 +864,7 @@
+     ngtcp2_arraylen(available_versions);
+   srcbuf.version_info_present = 1;
+ 
+-  v1len = sizeof(srcbuf);
++  v1len = offsetof(ngtcp2_transport_params, reset_stream_at);
+ 
+   src = malloc(v1len);
+ 
+@@ -873,7 +873,8 @@
+   dest = ngtcp2_transport_params_convert_to_latest(
+     &paramsbuf, NGTCP2_TRANSPORT_PARAMS_V1, src);
+ 
+-  assert_ptr_equal(src, dest);
++  assert_ptr_equal(&paramsbuf, dest);
++  assert_uint8(0, ==, dest->reset_stream_at);
+   assert_uint64(srcbuf.initial_max_stream_data_bidi_local, ==,
+                 dest->initial_max_stream_data_bidi_local);
+   assert_uint64(srcbuf.initial_max_stream_data_bidi_remote, ==,

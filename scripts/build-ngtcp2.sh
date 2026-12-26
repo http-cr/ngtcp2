@@ -137,6 +137,7 @@ system_reset_stream_at() {
   local work status=0
   work="$(mktemp -d)"
   cat >"$work/probe.c" <<'PROBE'
+#include <stddef.h>
 #include <ngtcp2/ngtcp2.h>
 
 int ngtcp2_conn_shutdown_stream_write_at(ngtcp2_conn *conn, uint32_t flags,
@@ -145,6 +146,10 @@ int ngtcp2_conn_shutdown_stream_write_at(ngtcp2_conn *conn, uint32_t flags,
                                          uint64_t reliable_size);
 uint64_t ngtcp2_conn_get_stream_rx_last_offset(const ngtcp2_conn *conn,
                                                int64_t stream_id);
+
+_Static_assert(offsetof(ngtcp2_transport_params, reset_stream_at) ==
+                   offsetof(ngtcp2_transport_params, version_info_present) + 1,
+               "reset_stream_at offset must match bindings");
 
 int main(void) {
   ngtcp2_transport_params params;
@@ -190,7 +195,16 @@ build_openssl() {
 build_ngtcp2() {
   local openssl="$1"
   local stamp source="$EXT/ngtcp2"
-  stamp="$INSTALL/.ngtcp2-$NGTCP2_VERSION-openssl-$openssl-patch-$(cksum <"$PATCH" | cut -d ' ' -f 1)"
+  # FindOpenSSL ignores PKG_CONFIG_PATH once OPENSSL_ROOT_DIR is given, so
+  # the libraries it uses are exactly the ones Crystal will link.
+  local openssl_root="$INSTALL" openssl_id="$OPENSSL_VERSION"
+  if [ "$openssl" = system ]; then
+    openssl_root="$(pkg-config --variable=prefix libssl)"
+    openssl_id="$(pkg-config --modversion libssl)-$openssl_root"
+  fi
+  local openssl_hash
+  openssl_hash="$(printf '%s' "$openssl_id" | cksum | cut -d ' ' -f 1)"
+  stamp="$INSTALL/.ngtcp2-$NGTCP2_VERSION-openssl-$openssl-$openssl_hash-patch-$(cksum <"$PATCH" | cut -d ' ' -f 1)"
   [ -f "$stamp" ] && { say "ngtcp2 $NGTCP2_VERSION is already built"; return; }
   require_command cmake "to build ngtcp2"
   require_command patch "to build ngtcp2"
@@ -200,11 +214,6 @@ build_ngtcp2() {
     die "the patch for ngtcp2 does not apply"
   }
   rm -f "$INSTALL"/.ngtcp2-* "$INSTALL"/lib/libngtcp2*
-
-  # FindOpenSSL ignores PKG_CONFIG_PATH once OPENSSL_ROOT_DIR is given, so
-  # the libraries it uses are exactly the ones Crystal will link.
-  local openssl_root="$INSTALL"
-  [ "$openssl" = system ] && openssl_root="$(pkg-config --variable=prefix libssl)"
 
   say "Building ngtcp2 $NGTCP2_VERSION against $openssl OpenSSL"
   {
