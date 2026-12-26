@@ -16,6 +16,7 @@ it does not give you an `IO` per stream.
 - Memory safe: a connection keeps alive everything C points to, methods raise
   after `#destroy`, and callbacks may raise or destroy the connection
 - No allocations and no copies of stream data per packet
+- Export of keying material
 - Stream resets with partial delivery (RESET_STREAM_AT), see [below](#partial-delivery)
 
 ## Installation

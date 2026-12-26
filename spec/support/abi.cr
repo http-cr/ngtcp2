@@ -78,7 +78,7 @@ module ABI
   PADDING = {"PktInfo.alignment"}
 
   # What only an ngtcp2 with RESET_STREAM_AT has.
-  RESET_STREAM_AT = {"TransportParams.reset_stream_at", "ngtcp2_conn_shutdown_stream_write_at"}
+  RESET_STREAM_AT = {"TransportParams.reset_stream_at", "ngtcp2_conn_shutdown_stream_write_at", "ngtcp2_conn_get_stream_rx_last_offset"}
 
   # Whether the library in use does not have this function or struct member.
   def self.missing?(name : String) : Bool

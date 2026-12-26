@@ -1,12 +1,13 @@
 Adds QUIC Stream Resets with Partial Delivery (RESET_STREAM_AT) to ngtcp2 1.27.0,
 as in draft-ietf-quic-reliable-stream-reset-11. ngtcp2 does not have it yet:
-https://github.com/ngtcp2/ngtcp2/issues/1097
+https://github.com/ngtcp2/ngtcp2/issues/1097. Also adds
+ngtcp2_conn_get_stream_rx_last_offset, which tells the final size of streams.
 
 The part of the change that concerns the library, without tests and documentation.
 Applied by scripts/build-ngtcp2.sh. Under the license of ngtcp2 (MIT).
 
 diff --git a/lib/includes/ngtcp2/ngtcp2.h b/lib/includes/ngtcp2/ngtcp2.h
-index 3c7c9f1e..9f1cf797 100644
+index 3c7c9f1e..07ea13bf 100644
 --- a/lib/includes/ngtcp2/ngtcp2.h
 +++ b/lib/includes/ngtcp2/ngtcp2.h
 @@ -1480,7 +1480,8 @@ typedef struct ngtcp2_version_info {
@@ -160,8 +161,36 @@ index 3c7c9f1e..9f1cf797 100644
  /**
   * @function
   *
+@@ -7088,6 +7179,27 @@ NGTCP2_EXTERN size_t ngtcp2_conn_get_stream_loss_count(ngtcp2_conn *conn,
+ NGTCP2_EXTERN size_t ngtcp2_conn_get_stream_loss_count2(const ngtcp2_conn *conn,
+                                                         int64_t stream_id);
+ 
++/**
++ * @function
++ *
++ * `ngtcp2_conn_get_stream_rx_last_offset` returns the largest offset of
++ * stream data received from a remote endpoint on a stream identified by
++ * |stream_id|, which is the final size of the stream if it is known.  It
++ * includes the data that are not passed to
++ * :member:`ngtcp2_callbacks.recv_stream_data` because of reordering, or
++ * because the local endpoint has called
++ * `ngtcp2_conn_shutdown_stream_read`.  When
++ * :member:`ngtcp2_callbacks.stream_close2` is called for a stream that has
++ * been closed by both endpoints, this function still returns its final
++ * size.  This is useful for an application protocol that has its own flow
++ * control across streams.  If no stream identified by |stream_id| is
++ * found, this function returns 0.
++ *
++ * .. version-added:: 1.28.0
++ */
++NGTCP2_EXTERN uint64_t ngtcp2_conn_get_stream_rx_last_offset(
++  const ngtcp2_conn *conn, int64_t stream_id);
++
+ /**
+  * @functypedef
+  *
 diff --git a/lib/ngtcp2_conn.c b/lib/ngtcp2_conn.c
-index 356a197e..a5e8fd57 100644
+index 356a197e..ddd87876 100644
 --- a/lib/ngtcp2_conn.c
 +++ b/lib/ngtcp2_conn.c
 @@ -261,6 +261,52 @@ static int conn_call_stream_reset(ngtcp2_conn *conn, int64_t stream_id,
@@ -628,6 +657,24 @@ index 356a197e..a5e8fd57 100644
  }
  
  int ngtcp2_conn_shutdown_stream_read(ngtcp2_conn *conn, uint32_t flags,
+@@ -14861,6 +15020,17 @@ size_t ngtcp2_conn_get_stream_loss_count2(const ngtcp2_conn *conn,
+   return strm->tx.loss_count;
+ }
+ 
++uint64_t ngtcp2_conn_get_stream_rx_last_offset(const ngtcp2_conn *conn,
++                                               int64_t stream_id) {
++  const ngtcp2_strm *strm = ngtcp2_conn_find_stream(conn, stream_id);
++
++  if (strm == NULL) {
++    return 0;
++  }
++
++  return strm->rx.last_offset;
++}
++
+ void ngtcp2_conn_add_path_history(ngtcp2_conn *conn, const ngtcp2_dcid *dcid,
+                                   ngtcp2_tstamp ts) {
+   ngtcp2_path_history_entry *ent;
 diff --git a/lib/ngtcp2_conn.h b/lib/ngtcp2_conn.h
 index f8c46c64..d702783d 100644
 --- a/lib/ngtcp2_conn.h

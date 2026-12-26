@@ -67,6 +67,22 @@ module Ngtcp2
       TransportParams.new(params.value) unless params.null?
     end
 
+    # Derives *size* bytes of secret keying material for another purpose from the handshake
+    # (RFC 8446 section 7.5). Both sides get the same for the same arguments. *label* has to be
+    # registered, or begin with "EXPERIMENTAL".
+    #
+    # Raises `InvalidStateError` before the handshake is complete.
+    def export_keying_material(label : String, context : Bytes = Bytes.empty, *, size : Int32) : Bytes
+      conn
+      raise ArgumentError.new("Negative size") if size < 0
+      raise InvalidStateError.new("The handshake is not complete") unless handshake_completed?
+      material = Bytes.new(size)
+      return material if size == 0
+      status = LibOpenSSLExt.export_keying_material(@native.ssl, material, size, label, label.bytesize, context, context.size, 1)
+      raise ArgumentError.new("Cannot derive #{size} bytes of keying material") unless status == 1
+      material
+    end
+
     # Switches to new keys. This happens by itself before the old ones wear out.
     #
     # Raises `LibraryError` with `ErrorCode::InvalidState` if the handshake is not

@@ -148,6 +148,21 @@ module Ngtcp2
       LibNgtcp2.conn_get_stream_loss_count(conn, stream_id).to_u64
     end
 
+    # How many bytes the peer has sent on the stream so far, as far as is known: including
+    # those that were not reported because others before them are missing, or because of
+    # `#shutdown_stream_read`. When `Callbacks#on_stream_close` is called, this is the final
+    # size. 0 if the stream does not exist.
+    #
+    # Nil unless `Ngtcp2.reset_stream_at?`.
+    def received_stream_bytes(stream_id : Int64) : UInt64?
+      {% if Link::RESET_STREAM_AT %}
+        LibNgtcp2.conn_get_stream_rx_last_offset(conn, stream_id)
+      {% else %}
+        conn
+        nil
+      {% end %}
+    end
+
     # The size of the largest datagram that can be sent now. It grows with path
     # MTU discovery. Nil if the peer does not support datagrams, or that is not
     # known yet.

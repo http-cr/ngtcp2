@@ -429,6 +429,7 @@ module Ngtcp2
     fun conn_get_scid = ngtcp2_conn_get_scid2(conn : Conn*, dest : CID*) : LibC::SizeT
     # Its successor came with 1.27.
     fun conn_get_active_dcid = ngtcp2_conn_get_active_dcid3(conn : Conn*, dest : CidToken2*) : LibC::SizeT
+    fun conn_get_stream_rx_last_offset = ngtcp2_conn_get_stream_rx_last_offset(conn : Conn*, stream_id : Int64) : UInt64
     fun conn_get_stream_loss_count = ngtcp2_conn_get_stream_loss_count2(conn : Conn*, stream_id : Int64) : LibC::SizeT
 
     fun conn_set_local_addr = ngtcp2_conn_set_local_addr(conn : Conn*, addr : Addr*)

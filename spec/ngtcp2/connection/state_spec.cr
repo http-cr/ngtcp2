@@ -12,6 +12,27 @@ private def close(pair : Pair, from_client : Bool, info : Ngtcp2::CloseInfo) : I
 end
 
 describe Ngtcp2::Connection do
+  describe "#export_keying_material" do
+    it "gives both sides the same" do
+      Pair.open do |pair|
+        material = pair.client.export_keying_material("EXPERIMENTAL-spec", "context".to_slice, size: 48)
+        material.size.should eq 48
+        pair.server.export_keying_material("EXPERIMENTAL-spec", "context".to_slice, size: 48).should eq material
+        pair.server.export_keying_material("EXPERIMENTAL-spec", size: 48).should_not eq material
+        pair.server.export_keying_material("EXPERIMENTAL-other", "context".to_slice, size: 48).should_not eq material
+        pair.client.export_keying_material("EXPERIMENTAL-spec", size: 0).should be_empty
+        expect_raises(ArgumentError) { pair.client.export_keying_material("EXPERIMENTAL-spec", size: -1) }
+        expect_raises(ArgumentError) { pair.client.export_keying_material("EXPERIMENTAL-spec", size: 1_000_000) }
+      end
+    end
+
+    it "is not possible before the handshake is complete" do
+      pair = Pair.new
+      expect_raises(Ngtcp2::InvalidStateError) { pair.client.export_keying_material("EXPERIMENTAL-spec", size: 32) }
+      pair.destroy
+    end
+  end
+
   describe "#write_close" do
     {true, false}.each do |from_client|
       it "tells the peer why when the #{from_client ? "client" : "server"} closes" do

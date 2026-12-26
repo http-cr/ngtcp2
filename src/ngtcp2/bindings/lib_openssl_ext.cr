@@ -78,6 +78,7 @@ module Ngtcp2
     fun set_hostflags = SSL_set_hostflags(ssl : LibSSL::SSL, flags : LibC::UInt)
     fun get_verify_result = SSL_get_verify_result(ssl : LibSSL::SSL) : LibC::Long
     fun get_early_data_status = SSL_get_early_data_status(ssl : LibSSL::SSL) : LibC::Int
+    fun export_keying_material = SSL_export_keying_material(s : LibSSL::SSL, out : UInt8*, olen : LibC::SizeT, label : LibC::Char*, llen : LibC::SizeT, context : UInt8*, contextlen : LibC::SizeT, use_context : LibC::Int) : LibC::Int
     fun get_state = SSL_get_state(ssl : LibSSL::SSL) : HandshakeState
     fun session_reused = SSL_session_reused(ssl : LibSSL::SSL) : LibC::Int
     fun set_session = SSL_set_session(ssl : LibSSL::SSL, session : Session*) : LibC::Int

@@ -143,11 +143,14 @@ int ngtcp2_conn_shutdown_stream_write_at(ngtcp2_conn *conn, uint32_t flags,
                                          int64_t stream_id,
                                          uint64_t app_error_code,
                                          uint64_t reliable_size);
+uint64_t ngtcp2_conn_get_stream_rx_last_offset(const ngtcp2_conn *conn,
+                                               int64_t stream_id);
 
 int main(void) {
   ngtcp2_transport_params params;
   ngtcp2_transport_params_default_versioned(NGTCP2_TRANSPORT_PARAMS_V2, &params);
-  return params.reset_stream_at || !ngtcp2_conn_shutdown_stream_write_at;
+  return params.reset_stream_at || !ngtcp2_conn_shutdown_stream_write_at ||
+         !ngtcp2_conn_get_stream_rx_last_offset;
 }
 PROBE
   # shellcheck disable=SC2046

@@ -123,6 +123,21 @@ describe Ngtcp2::Connection do
           end
         end
 
+        it "tells the final size of streams that are not read" do
+          sizes = [] of UInt64?
+          server = Ngtcp2::Callbacks.new.on_stream_close { |connection, id| sizes << connection.received_stream_bytes(id) }
+          Pair.open(server_callbacks: server) do |pair|
+            id = pair.client.open_uni_stream
+            pair.send(pair.client, id, Bytes.new(100))
+            pair.server.received_stream_bytes(id).should eq 100
+            pair.server.shutdown_stream_read(id, 1)
+            pair.send(pair.client, id, Bytes.new(23), fin: true)
+            pair.settle
+            sizes.should eq [123]
+            pair.server.received_stream_bytes(id).should eq 0
+          end
+        end
+
         it "can take the promise back, but not extend it" do
           received = IO::Memory.new
           codes = [] of UInt64
@@ -151,6 +166,7 @@ describe Ngtcp2::Connection do
         end
       else
         it "is not available" do
+          Pair.open { |pair| pair.client.received_stream_bytes(0).should be_nil }
           expect_raises(Ngtcp2::IncompatibleLibraryError, "NGTCP2_BUNDLED=1") { reliable_params }
         end
       end
