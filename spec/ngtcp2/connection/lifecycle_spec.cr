@@ -251,6 +251,20 @@ describe Ngtcp2::Connection do
       destroyed_in_qlog.should be_true
       connection.destroyed?.should be_true
       connection.destroy
+
+      # Raising in the first qlog callback and destroying in the final qlog
+      # callback during cleanup must not double-free.
+      saw_final_qlog = false
+      failing_callbacks = Ngtcp2::Callbacks.new.on_qlog do |conn, _, fin|
+        if fin
+          saw_final_qlog = true
+          conn.destroy
+        else
+          raise "qlog boom"
+        end
+      end
+      expect_raises(Ngtcp2::CallbackError, "qlog boom") { unconnected_client(failing_callbacks) }
+      saw_final_qlog.should be_true
     end
   end
 end

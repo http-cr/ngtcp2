@@ -20,7 +20,10 @@ module Ngtcp2
   # *hosts* are the contexts for clients that ask for a certain name, which can be
   # a wildcard like `"*.example.com"`. They get its certificate, and have to meet
   # its verify mode with its authorities, not those of the main context. A session
-  # can only be resumed with the name it was made for.
+  # can only be resumed with the name it was made for. *hosts* cannot be combined
+  # with `OpenSSL::SSL::Context::Server#on_server_name` on the main context. If an
+  # `on_server_name` hook is used instead and returns a context that also sets
+  # `alpn_protocol=`, prepare it first with `#prepare`.
   #
   # ```
   # main = OpenSSL::SSL::Context::Server.new
@@ -42,29 +45,46 @@ module Ngtcp2
   # matters if ticket keys outlive the server. For limits of the transport this is so
   # anyway.
   class ServerTLS < TLS
+    @@callback_lock = Sync::Mutex.new
+
     getter? early_data : Bool
 
     @early_data_context : Bytes
     @hosts = {} of String => OpenSSL::SSL::Context::Server
+    @main_policy : Bytes
+    @host_policies = {} of String => Bytes
     # Makes sessions of hosts useless to other servers with the same context,
     # because they can have another idea of what clients of the host must present.
     @hosts_id : Bytes = Random::Secure.random_bytes(16)
-    @callback_lock = Sync::Mutex.new
 
     # Raises `ArgumentError` if a name in *hosts* is not a DNS name.
     def initialize(context : OpenSSL::SSL::Context::Server, *, alpn : Enumerable(String), @early_data : Bool = false,
                    hosts : Hash(String, OpenSSL::SSL::Context::Server)? = nil, early_data_context : Bytes = Bytes.empty)
       super(context, alpn)
       @early_data_context = early_data_context.dup
+      @main_policy = TLS.trust_digest(context, include_verify_mode: true)
       hosts.try &.each do |name, host|
-        @hosts[ServerTLS.normalize_host(name)] = host
+        key = ServerTLS.normalize_host(name)
+        @hosts[key] = host
+        @host_policies[key] = TLS.trust_digest(host, include_verify_mode: true)
         install_callbacks(host)
+      end
+      if !@hosts.empty? && context.@sni_callback_box
+        raise ArgumentError.new("Cannot combine hosts: with on_server_name on the main context")
       end
       install_callbacks(context)
     end
 
+    # Prepares *context* so that it can be returned from an
+    # `OpenSSL::SSL::Context::Server#on_server_name` hook even if
+    # `alpn_protocol=` is set on it. Call this after any `alpn_protocol=`
+    # assignment on *context*.
+    def prepare(context : OpenSSL::SSL::Context::Server) : Nil
+      install_callbacks(context)
+    end
+
     private def install_callbacks(context : OpenSSL::SSL::Context) : Nil
-      @callback_lock.synchronize do
+      @@callback_lock.synchronize do
         LibOpenSSLExt.ctx_set_client_hello_cb(context, ->TLSCallbacks.client_hello(LibSSL::SSL, LibC::Int*, Void*), nil)
         LibSSL.ssl_ctx_set_alpn_select_cb(context, ->TLSCallbacks.select_alpn(LibSSL::SSL, UInt8**, UInt8*, UInt8*, LibC::Int, Void*), context.@alpn_protocol)
       end
@@ -78,13 +98,13 @@ module Ngtcp2
 
     # :nodoc:
     #
-    # Returns the name in *data*, the server_name extension (RFC 6066 section 3).
+    # Returns the raw name in *data*, the server_name extension (RFC 6066 section 3).
     # OpenSSL rejects malformed ones later.
     def self.requested_name(data : Bytes) : String?
       return if data.size < 5 || data[2] != 0
       size = IO::ByteFormat::BigEndian.decode(UInt16, data[3, 2])
       return if data.size < 5 + size
-      String.new(data[5, size]).scrub.downcase.rchop('.')
+      String.new(data[5, size])
     end
 
     # :nodoc:
@@ -120,27 +140,38 @@ module Ngtcp2
     # are out of date. OpenSSL does not verify the client again when resuming, so
     # the name is another part: a client could take a session of a host that does
     # not verify clients to one that does.
-    def choose_host(ssl : LibSSL::SSL, name : String?, session_context : Bytes) : Nil
+    def choose_host(ssl : LibSSL::SSL, name : String?, session_context : Bytes) : OpenSSL::SSL::Context::Server?
       digest = Digest::SHA256.new
       digest << session_context << (name ? "\1#{name}\0" : "\0")
-      if name && (host = host_context(name))
+      matched = name ? host_context(name) : nil
+      if matched
+        key, host = matched
         install_callbacks(host)
         LibSSL.ssl_set_ssl_ctx(ssl, host)
-        digest << @hosts_id
+        digest << @hosts_id << @host_policies[key]
       else
         # Restore the main context in case an earlier ClientHello (before a
         # HelloRetryRequest) switched to a host context.
         LibSSL.ssl_set_ssl_ctx(ssl, @context)
+        digest << @main_policy
       end
       adopt_context(ssl)
       id = digest.final
       unless LibOpenSSLExt.set_session_id_context(ssl, id, id.size) == 1
         TLS.openssl_error("Setting the session ID context failed")
       end
+      matched.try &.[1]
     end
 
-    private def host_context(name : String) : OpenSSL::SSL::Context::Server?
-      @hosts[name]? || name.index('.').try { |dot| @hosts["*#{name[dot..]}"]? }
+    private def host_context(name : String) : {String, OpenSSL::SSL::Context::Server}?
+      key = name.scrub.downcase.rchop('.')
+      if host = @hosts[key]?
+        return {key, host}
+      end
+      key.index('.').try do |dot|
+        wildcard = "*#{key[dot..]}"
+        @hosts[wildcard]?.try { |matched| {wildcard, matched} }
+      end
     end
 
     # :nodoc:
@@ -153,8 +184,17 @@ module Ngtcp2
     def adopt_context(ssl : LibSSL::SSL) : Nil
       context = LibOpenSSLExt.get_ssl_ctx(ssl)
       LibOpenSSLExt.set_verify(ssl, LibSSL.ssl_ctx_get_verify_mode(context), nil)
-      unless LibOpenSSLExt.set1_param(ssl, LibOpenSSLExt.ctx_get0_param(context)) == 1
-        TLS.openssl_error("Verifying the client like the host failed")
+      param = LibSSL.ssl_get0_param(ssl)
+      flags = LibOpenSSLExt::X509_VP_FLAG_OVERWRITE | LibOpenSSLExt::X509_VP_FLAG_RESET_FLAGS
+      unless LibOpenSSLExt.x509_verify_param_set_inh_flags(param, flags) == 1
+        TLS.openssl_error("Preparing verification parameters failed")
+      end
+      begin
+        unless LibOpenSSLExt.set1_param(ssl, LibOpenSSLExt.ctx_get0_param(context)) == 1
+          TLS.openssl_error("Verifying the client like the host failed")
+        end
+      ensure
+        LibOpenSSLExt.x509_verify_param_set_inh_flags(param, 0_u32)
       end
     end
 

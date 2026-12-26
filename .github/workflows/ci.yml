@@ -83,7 +83,7 @@ jobs:
           env ${{ matrix.env }} scripts/build-ngtcp2.sh
           for setting in ${{ matrix.expect }}; do grep -qx "$setting" ext/build-config; done
       - name: Run upstream ngtcp2 C tests
-        if: contains(matrix.expect, 'NGTCP2=bundled') && matrix.crystal == 'latest' && runner.os == 'Linux'
+        if: contains(matrix.expect, 'NGTCP2=bundled') && contains(matrix.expect, 'OPENSSL=bundled') && matrix.crystal == 'latest' && runner.os == 'Linux'
         run: |
           cmake -S ext/ngtcp2 -B ext/ngtcp2/build-test \
             -DCMAKE_BUILD_TYPE=Debug \

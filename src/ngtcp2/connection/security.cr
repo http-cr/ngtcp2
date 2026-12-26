@@ -62,7 +62,18 @@ module Ngtcp2
 
     # :nodoc:
     def choose_host(ssl : LibSSL::SSL, name : String?) : Nil
-      @tls.as(ServerTLS).choose_host(ssl, name, @session_context)
+      unless @client_hello_seen
+        @client_hello_name = name
+        @client_hello_seen = true
+      end
+      @matched_host = @tls.as(ServerTLS).choose_host(ssl, name, @session_context)
+    end
+
+    # :nodoc:
+    def restore_matched_host(ssl : LibSSL::SSL) : Nil
+      if (host = @matched_host) && LibOpenSSLExt.get_ssl_ctx(ssl) != host.to_unsafe
+        LibSSL.ssl_set_ssl_ctx(ssl, host)
+      end
     end
 
     # :nodoc:
@@ -72,27 +83,39 @@ module Ngtcp2
         LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_NO_APPLICATION_PROTOCOL.to_u8)
         raise CryptoError.new(LibOpenSSLExt::AD_NO_APPLICATION_PROTOCOL.to_u8)
       end
-      # Defense in depth: ensure the final SSL_CTX's client verification mode was
-      # actually applied (for example, if an `on_server_name` hook switched to a
-      # context whose ALPN callback bypassed `TLSCallbacks.select_alpn`).
-      if server?
-        context = LibOpenSSLExt.get_ssl_ctx(@native.ssl)
-        expected_mode = LibSSL.ssl_ctx_get_verify_mode(context)
-        actual_mode = LibOpenSSLExt.get_verify_mode(@native.ssl)
-        if expected_mode.value != actual_mode
-          if expected_mode.fail_if_no_peer_cert? && peer_certificate.nil?
-            LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8)
-            raise CertificateError.new(LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8, "certificate required")
-          elsif expected_mode.peer?
-            LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8)
-            raise CryptoError.new(LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8, "client verification mode was not applied")
-          end
-        end
-      end
+      verify_server_handshake(conn) if server?
       if @early_data_offered && LibOpenSSLExt.get_early_data_status(@native.ssl) != LibOpenSSLExt::EARLY_DATA_ACCEPTED
         # Calls back.
         LibNgtcp2.conn_tls_early_data_rejected(conn)
         @failure.try { |failure| raise failure }
+      end
+    end
+
+    private def verify_server_handshake(conn : LibNgtcp2::Conn*) : Nil
+      # RFC 8446 section 4.1.2: the client must not change SNI across a
+      # HelloRetryRequest.
+      if @client_hello_seen && server_name != @client_hello_name
+        LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_ILLEGAL_PARAMETER.to_u8)
+        raise CryptoError.new(LibOpenSSLExt::AD_ILLEGAL_PARAMETER.to_u8, "server name changed after HelloRetryRequest")
+      end
+      if (host = @matched_host) && LibOpenSSLExt.get_ssl_ctx(@native.ssl) != host.to_unsafe
+        LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8)
+        raise CryptoError.new(LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8, "host context was overridden by on_server_name")
+      end
+      # Defense in depth: ensure the final SSL_CTX's client verification mode
+      # is enforced (for example, if an `on_server_name` hook switched to a
+      # context whose ALPN callback bypassed `TLSCallbacks.select_alpn`, or
+      # a session resumed without presenting a required certificate).
+      context = LibOpenSSLExt.get_ssl_ctx(@native.ssl)
+      expected_mode = LibSSL.ssl_ctx_get_verify_mode(context)
+      if expected_mode.fail_if_no_peer_cert? && peer_certificate.nil?
+        LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8)
+        raise CertificateError.new(LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8, "certificate required")
+      end
+      actual_mode = LibOpenSSLExt.get_verify_mode(@native.ssl)
+      if expected_mode.value != actual_mode && expected_mode.peer?
+        LibNgtcp2.conn_set_tls_alert(conn, LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8)
+        raise CryptoError.new(LibOpenSSLExt::AD_INTERNAL_ERROR.to_u8, "client verification mode was not applied; prepare on_server_name contexts with ServerTLS#prepare")
       end
     end
 

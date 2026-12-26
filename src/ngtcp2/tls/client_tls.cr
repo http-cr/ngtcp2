@@ -54,23 +54,8 @@ module Ngtcp2
       LibOpenSSLExt.ctx_sess_set_new_cb(context, ->TLSCallbacks.new_session(LibSSL::SSL, LibOpenSSLExt::Session*))
     end
 
-    # Hashes the authorities and the settings that OpenSSL verifies with. What it
-    # looks up later in a directory of certificates cannot be part of it.
     private def trust_of(context : OpenSSL::SSL::Context::Client) : Bytes
-      fingerprints = [] of Bytes
-      certificates = LibOpenSSLExt.x509_store_get1_all_certs(LibSSL.ssl_ctx_get_cert_store(context)).as(LibOpenSSLExt::Stack*)
-      TLS.openssl_error("Reading the certificate authorities failed") if certificates.null?
-      until (certificate = LibOpenSSLExt.sk_pop(certificates).as(LibCrypto::X509)).null?
-        fingerprints << Certificate.from(certificate).fingerprint
-        LibCrypto.x509_free(certificate)
-      end
-      LibCrypto.sk_free(certificates)
-
-      param = LibOpenSSLExt.ctx_get0_param(context)
-      digest = Digest::SHA256.new
-      digest << "#{LibOpenSSLExt.x509_verify_param_get_flags(param)} #{LibOpenSSLExt.x509_verify_param_get_depth(param)}"
-      fingerprints.sort!.each { |fingerprint| digest << fingerprint }
-      digest.final
+      TLS.trust_digest(context)
     end
 
     # :nodoc:

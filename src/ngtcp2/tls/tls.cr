@@ -41,6 +41,29 @@ module Ngtcp2
       ascii if ascii.each_char.all? { |char| char.ascii_alphanumeric? || char.in?('-', '.', '_') }
     end
 
+    # Hashes the authorities and verification settings of *context*. What OpenSSL
+    # looks up later in a directory of certificates cannot be part of it.
+    protected def self.trust_digest(context : OpenSSL::SSL::Context, *, include_verify_mode : Bool = false) : Bytes
+      fingerprints = [] of Bytes
+      store = LibSSL.ssl_ctx_get_cert_store(context)
+      unless store.null?
+        certificates = LibOpenSSLExt.x509_store_get1_all_certs(store).as(LibOpenSSLExt::Stack*)
+        TLS.openssl_error("Reading the certificate authorities failed") if certificates.null?
+        until (certificate = LibOpenSSLExt.sk_pop(certificates).as(LibCrypto::X509)).null?
+          fingerprints << Certificate.from(certificate).fingerprint
+          LibCrypto.x509_free(certificate)
+        end
+        LibCrypto.sk_free(certificates)
+      end
+
+      param = LibOpenSSLExt.ctx_get0_param(context)
+      digest = Digest::SHA256.new
+      digest << "#{LibSSL.ssl_ctx_get_verify_mode(context).value} " if include_verify_mode
+      digest << "#{LibOpenSSLExt.x509_verify_param_get_flags(param)} #{LibOpenSSLExt.x509_verify_param_get_depth(param)}"
+      fingerprints.sort!.each { |fingerprint| digest << fingerprint }
+      digest.final
+    end
+
     # Raises for the reasons OpenSSL left in the error queue of this thread.
     protected def self.openssl_error(message : String) : NoReturn
       detail = LibOpenSSLExt.err_reason_error_string(LibOpenSSLExt.err_peek_last_error)

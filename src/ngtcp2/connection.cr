@@ -81,6 +81,9 @@ module Ngtcp2
     @packet_path = LibNgtcp2::PathStorage.new
     @send_path : Path
     @early_data_offered = false
+    @client_hello_seen = false
+    @client_hello_name : String?
+    @matched_host : OpenSSL::SSL::Context::Server?
     # See `ServerTLS#choose_host`.
     protected setter session_context = Bytes.empty
 
@@ -215,7 +218,7 @@ module Ngtcp2
     protected def setup(& : NativeHandle ->) : Nil
       yield @native
     rescue ex
-      @native.release
+      release unless @native.released?
       raise ex
     end
 

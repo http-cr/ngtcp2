@@ -3,6 +3,10 @@ require "../../spec_helper"
 private PEER    = OpenSSL::SSL::VerifyMode::PEER
 private REQUIRE = PEER | OpenSSL::SSL::VerifyMode::FAIL_IF_NO_PEER_CERT
 
+private lib SpecOpenSSL
+  fun x509_verify_param_set_depth = X509_VERIFY_PARAM_set_depth(param : LibCrypto::X509VerifyParam, depth : LibC::Int)
+end
+
 # A server context that requires certificates issued by *authority*.
 private def strict_context(name = "server", authority = "ca", mode = REQUIRE) : OpenSSL::SSL::Context::Server
   context = Fixtures.server_context(name)
@@ -165,8 +169,106 @@ describe Ngtcp2::ServerTLS do
       hook_pair = Pair.new(client_tls: client_tls, server_tls: hook_tls, server_name: "a.wild.example")
       hook_pair.transmit(from_client: true)
       LibSSL.ssl_ctrl(hook_pair.client.@native.ssl, Ngtcp2::LibOpenSSLExt::CTRL_SET_TLSEXT_HOSTNAME, 0, "server.example".to_unsafe.as(Void*)).should eq 1
-      expect_raises(Ngtcp2::CryptoError) { hook_pair.handshake }
+      expect_raises(Ngtcp2::CertificateError) { hook_pair.handshake }.alert.should eq 116
       hook_pair.destroy
+    end
+
+    it "rejects HRR SNI switches between two REQUIRE contexts with different CAs" do
+      set_groups_list = 92 # SSL_CTRL_SET_GROUPS_LIST
+      main = strict_context(authority: "server")
+      host = strict_context(authority: "ca")
+      host.alpn_protocol = Fixtures::ALPN.first
+      client_ctx = Fixtures.client_context
+      client_ctx.certificate_chain = "#{Fixtures::DIRECTORY}/client.crt"
+      client_ctx.private_key = "#{Fixtures::DIRECTORY}/client.key"
+      LibSSL.ssl_ctx_ctrl(main, set_groups_list, 0, "X25519".to_unsafe.as(Void*)).should eq 1
+      LibSSL.ssl_ctx_ctrl(host, set_groups_list, 0, "X25519".to_unsafe.as(Void*)).should eq 1
+      LibSSL.ssl_ctx_ctrl(client_ctx, set_groups_list, 0, "P-384:X25519".to_unsafe.as(Void*)).should eq 1
+
+      main.on_server_name { |name| host if name == "a.wild.example" }
+      tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
+      client_tls = Ngtcp2::ClientTLS.new(client_ctx, alpn: Fixtures::ALPN)
+      pair = Pair.new(client_tls: client_tls, server_tls: tls, server_name: "a.wild.example")
+      pair.transmit(from_client: true)
+      LibSSL.ssl_ctrl(pair.client.@native.ssl, Ngtcp2::LibOpenSSLExt::CTRL_SET_TLSEXT_HOSTNAME, 0, "server.example".to_unsafe.as(Void*)).should eq 1
+      expect_raises(Ngtcp2::CryptoError) { pair.handshake }.alert.should eq 47
+      pair.destroy
+    end
+
+    it "does not bypass mTLS by resuming under a different SNI spelling" do
+      strict = strict_context
+      main = Fixtures.server_context
+      Ngtcp2::ServerTLS.new(strict, alpn: Fixtures::ALPN)
+      main.on_server_name { |name| strict if name == "server.example" }
+      tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
+
+      {"SERVER.example", "server.example."}.each do |alt_sni|
+        tickets = [] of Ngtcp2::SessionTicket
+        callbacks = Ngtcp2::Callbacks.new.on_session_ticket { |_, ticket| tickets << ticket }
+        pair = Pair.new(callbacks, server_tls: tls, server_name: "server.example")
+        LibSSL.ssl_ctrl(pair.client.@native.ssl, Ngtcp2::LibOpenSSLExt::CTRL_SET_TLSEXT_HOSTNAME, 0, alt_sni.to_unsafe.as(Void*)).should eq 1
+        pair.handshake
+        pair.destroy
+
+        lax = tickets.last
+        moved = Ngtcp2::SessionTicket.new("server.example", lax.alpn, lax.version, true, false, lax.transport_params, lax.session, lax.trust)
+        reject 116, tls, ticket: moved
+      end
+    end
+
+    it "does not leak verification flags or depth between main and host contexts" do
+      no_check_time = 0x200000_u64 # X509_V_FLAG_NO_CHECK_TIME
+      main = Fixtures.server_context
+      main_param = Ngtcp2::LibOpenSSLExt.ctx_get0_param(main)
+      LibCrypto.x509_verify_param_set_flags(main_param, LibCrypto::X509VerifyFlags.new(no_check_time))
+      SpecOpenSSL.x509_verify_param_set_depth(main_param, 0)
+      host = strict_context
+      tls = server(main, {"server.example" => host})
+
+      Pair.open(server_tls: tls, client_tls: client_with_certificate) do |pair|
+        param = LibSSL.ssl_get0_param(pair.server.@native.ssl)
+        (Ngtcp2::LibOpenSSLExt.x509_verify_param_get_flags(param) & no_check_time).should eq 0
+        Ngtcp2::LibOpenSSLExt.x509_verify_param_get_depth(param).should_not eq 0
+      end
+    end
+
+    it "invalidates old tickets and 0-RTT when a context tightens its verify policy" do
+      ctx = Fixtures.server_context
+      lax_tls = Ngtcp2::ServerTLS.new(ctx, alpn: Fixtures::ALPN, early_data: true)
+      tickets = [] of Ngtcp2::SessionTicket
+      callbacks = Ngtcp2::Callbacks.new.on_session_ticket { |_, ticket| tickets << ticket }
+      Pair.open(callbacks, server_tls: lax_tls) { }
+
+      ctx.ca_certificates = "#{Fixtures::DIRECTORY}/ca.crt"
+      ctx.verify_mode = REQUIRE
+      strict_tls = Ngtcp2::ServerTLS.new(ctx, alpn: Fixtures::ALPN, early_data: true)
+
+      received_early = false
+      server_callbacks = Ngtcp2::Callbacks.new.on_stream_data { |_, _, _| received_early = true }
+      pair = Pair.new(server_callbacks: server_callbacks, server_tls: strict_tls, ticket: tickets.last, early_data: true)
+      stream = pair.client.open_bidi_stream
+      pair.send(pair.client, stream, "GET /secret".to_slice, fin: true)
+      expect_raises(Ngtcp2::CertificateError) { pair.handshake }.alert.should eq 116
+      received_early.should be_false
+      pair.destroy
+    end
+
+    it "rejects combining hosts: with on_server_name and keeps hosts: authoritative if set later" do
+      main = Fixtures.server_context
+      lax = Fixtures.server_context
+      strict = strict_context
+      main.on_server_name { |_| lax }
+      expect_raises(ArgumentError, "on_server_name") { server(main, {"server.example" => strict}) }
+
+      late_main = Fixtures.server_context
+      tls = server(late_main, {"server.example" => strict})
+      tls.prepare(lax)
+      late_main.on_server_name { |_| lax }
+
+      reject 116, tls
+      Pair.open(server_tls: tls, client_tls: client_with_certificate) do |pair|
+        pair.server.peer_certificate.should_not(be_nil).der.should eq Fixtures.der("client")
+      end
     end
 
     it "keeps host ALPN and mTLS working when alpn_protocol= is set on a host context afterwards" do
@@ -191,13 +293,21 @@ describe Ngtcp2::ServerTLS do
       tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
 
       reject 116, tls
+
+      # Preparing the hook context restores normal ALPN and client-cert verification.
+      tls.prepare(host)
+      reject 116, tls
+      Pair.open(server_tls: tls, client_tls: client_with_certificate) do |pair|
+        pair.client.alpn.should eq Fixtures::ALPN.first
+        pair.server.peer_certificate.should_not(be_nil).der.should eq Fixtures.der("client")
+      end
     end
   end
 
   describe ".requested_name" do
-    it "reads the extension, and ignores malformed ones" do
+    it "reads the raw extension, and ignores malformed ones" do
       extension = Bytes[0, 7, 0, 0, 4, 'A'.ord, '.'.ord, 'b'.ord, '.'.ord]
-      Ngtcp2::ServerTLS.requested_name(extension).should eq "a.b"
+      Ngtcp2::ServerTLS.requested_name(extension).should eq "A.b."
       (0...extension.size).each { |size| Ngtcp2::ServerTLS.requested_name(extension[0, size]).should be_nil }
       extension[2] = 1
       Ngtcp2::ServerTLS.requested_name(extension).should be_nil

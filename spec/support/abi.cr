@@ -107,11 +107,14 @@ module ABI
     "CLIENT_HELLO_ERROR"                    => "SSL_CLIENT_HELLO_ERROR",
     "TLSEXT_TYPE_ALPN"                      => "TLSEXT_TYPE_application_layer_protocol_negotiation",
     "AD_BAD_CERTIFICATE"                    => "SSL_AD_BAD_CERTIFICATE",
+    "AD_ILLEGAL_PARAMETER"                  => "SSL_AD_ILLEGAL_PARAMETER",
     "AD_CERTIFICATE_REQUIRED"               => "SSL_AD_CERTIFICATE_REQUIRED",
     "AD_NO_APPLICATION_PROTOCOL"            => "SSL_AD_NO_APPLICATION_PROTOCOL",
     "EARLY_DATA_ACCEPTED"                   => "SSL_EARLY_DATA_ACCEPTED",
     "V_ERR_CERT_REJECTED"                   => "X509_V_ERR_CERT_REJECTED",
     "CHECK_FLAG_NO_PARTIAL_WILDCARDS"       => "X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS",
+    "X509_VP_FLAG_OVERWRITE"                => "X509_VP_FLAG_OVERWRITE",
+    "X509_VP_FLAG_RESET_FLAGS"              => "X509_VP_FLAG_RESET_FLAGS",
   }
 
   # Codes that ngtcp2 does not name.

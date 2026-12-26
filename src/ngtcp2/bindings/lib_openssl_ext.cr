@@ -31,6 +31,7 @@ module Ngtcp2
     TLSEXT_TYPE_ALPN                      =  16
     TLSEXT_TYPE_QUIC_TRANSPORT_PARAMETERS =  57
     AD_BAD_CERTIFICATE                    =  42
+    AD_ILLEGAL_PARAMETER                  =  47
     AD_INTERNAL_ERROR                     =  80
     AD_MISSING_EXTENSION                  = 109
     AD_CERTIFICATE_REQUIRED               = 116
@@ -42,8 +43,10 @@ module Ngtcp2
 
     EARLY_DATA_ACCEPTED = 2
 
-    V_ERR_CERT_REJECTED             =  28
-    CHECK_FLAG_NO_PARTIAL_WILDCARDS = 0x4
+    V_ERR_CERT_REJECTED             =      28
+    CHECK_FLAG_NO_PARTIAL_WILDCARDS =     0x4
+    X509_VP_FLAG_OVERWRITE          = 0x2_u32
+    X509_VP_FLAG_RESET_FLAGS        = 0x4_u32
 
     type Session = Void
     type PKey = Void
@@ -98,6 +101,7 @@ module Ngtcp2
     fun x509_store_get1_all_certs = X509_STORE_get1_all_certs(xs : LibCrypto::X509_STORE) : CertificateStack*
     fun x509_verify_param_get_flags = X509_VERIFY_PARAM_get_flags(param : LibCrypto::X509VerifyParam) : LibC::ULong
     fun x509_verify_param_get_depth = X509_VERIFY_PARAM_get_depth(param : LibCrypto::X509VerifyParam) : LibC::Int
+    fun x509_verify_param_set_inh_flags = X509_VERIFY_PARAM_set_inh_flags(param : LibCrypto::X509VerifyParam, flags : UInt32) : LibC::Int
     fun sk_pop = OPENSSL_sk_pop(st : Stack*) : Void*
     fun x509_verify_cert_error_string = X509_verify_cert_error_string(n : LibC::Long) : LibC::Char*
     fun i2d_x509 = i2d_X509(x : LibCrypto::X509, out : UInt8**) : LibC::Int
