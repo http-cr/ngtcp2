@@ -45,7 +45,7 @@ module Ngtcp2
   # matters if ticket keys outlive the server. For limits of the transport this is so
   # anyway.
   class ServerTLS < TLS
-    @@callback_lock = Sync::Mutex.new
+    private CALLBACK_LOCK = Sync::Mutex.new
 
     getter? early_data : Bool
 
@@ -84,7 +84,7 @@ module Ngtcp2
     end
 
     private def install_callbacks(context : OpenSSL::SSL::Context) : Nil
-      @@callback_lock.synchronize do
+      CALLBACK_LOCK.synchronize do
         LibOpenSSLExt.ctx_set_client_hello_cb(context, ->TLSCallbacks.client_hello(LibSSL::SSL, LibC::Int*, Void*), nil)
         LibSSL.ssl_ctx_set_alpn_select_cb(context, ->TLSCallbacks.select_alpn(LibSSL::SSL, UInt8**, UInt8*, UInt8*, LibC::Int, Void*), context.@alpn_protocol)
       end
@@ -149,6 +149,10 @@ module Ngtcp2
         install_callbacks(host)
         LibSSL.ssl_set_ssl_ctx(ssl, host)
         digest << @hosts_id << @host_policies[key]
+      elsif name && (hooked = hook_context(name))
+        install_callbacks(hooked)
+        LibSSL.ssl_set_ssl_ctx(ssl, hooked)
+        digest << "hook" << TLS.trust_digest(hooked, include_verify_mode: true)
       else
         # Restore the main context in case an earlier ClientHello (before a
         # HelloRetryRequest) switched to a host context.
@@ -160,7 +164,16 @@ module Ngtcp2
       unless LibOpenSSLExt.set_session_id_context(ssl, id, id.size) == 1
         TLS.openssl_error("Setting the session ID context failed")
       end
-      matched.try &.[1]
+      matched.try(&.[1]) || hooked
+    end
+
+    # What `on_server_name` of the main context chooses, so that its policy is part
+    # of the session ID context and its callbacks are in place.
+    private def hook_context(name : String) : OpenSSL::SSL::Context::Server?
+      return if name.includes?('\0')
+      return unless box = @context.as(OpenSSL::SSL::Context::Server).@sni_callback_box
+      return if box.null?
+      Box(Proc(String, OpenSSL::SSL::Context::Server?)).unbox(box).call(name)
     end
 
     private def host_context(name : String) : {String, OpenSSL::SSL::Context::Server}?
@@ -183,7 +196,10 @@ module Ngtcp2
     # the certificate and the authorities by itself.
     def adopt_context(ssl : LibSSL::SSL) : Nil
       context = LibOpenSSLExt.get_ssl_ctx(ssl)
-      LibOpenSSLExt.set_verify(ssl, LibSSL.ssl_ctx_get_verify_mode(context), nil)
+      callback = LibOpenSSLExt.ctx_get_verify_callback(context).as(Void*)
+      # A null pointer would keep that of the main context.
+      callback = ->(ok : LibC::Int, _ctx : LibCrypto::X509_STORE_CTX) { ok }.pointer if callback.null?
+      LibOpenSSLExt.set_verify(ssl, LibSSL.ssl_ctx_get_verify_mode(context), callback.as(LibOpenSSLExt::VerifyCallback))
       param = LibSSL.ssl_get0_param(ssl)
       flags = LibOpenSSLExt::X509_VP_FLAG_OVERWRITE | LibOpenSSLExt::X509_VP_FLAG_RESET_FLAGS
       unless LibOpenSSLExt.x509_verify_param_set_inh_flags(param, flags) == 1

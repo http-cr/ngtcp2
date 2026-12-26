@@ -77,6 +77,16 @@ module Ngtcp2
     end
 
     # :nodoc:
+    #
+    # Before early data is accepted.
+    def check_resumed_client : Nil
+      ssl = @native.ssl
+      return if LibOpenSSLExt.session_reused(ssl) == 0
+      return unless LibSSL.ssl_ctx_get_verify_mode(LibOpenSSLExt.get_ssl_ctx(ssl)).fail_if_no_peer_cert? && peer_certificate.nil?
+      raise CertificateError.new(LibOpenSSLExt::AD_CERTIFICATE_REQUIRED.to_u8, "certificate required")
+    end
+
+    # :nodoc:
     def complete_handshake(conn : LibNgtcp2::Conn*) : Nil
       # RFC 9001 section 8.1. OpenSSL does not mind a server that ignores ALPN.
       unless alpn.try &.in?(@tls.alpn)

@@ -102,6 +102,7 @@ module Ngtcp2
     fun x509_verify_param_get_flags = X509_VERIFY_PARAM_get_flags(param : LibCrypto::X509VerifyParam) : LibC::ULong
     fun x509_verify_param_get_depth = X509_VERIFY_PARAM_get_depth(param : LibCrypto::X509VerifyParam) : LibC::Int
     fun x509_verify_param_set_inh_flags = X509_VERIFY_PARAM_set_inh_flags(param : LibCrypto::X509VerifyParam, flags : UInt32) : LibC::Int
+    fun ctx_get_verify_callback = SSL_CTX_get_verify_callback(ctx : LibSSL::SSLContext) : VerifyCallback
     fun sk_pop = OPENSSL_sk_pop(st : Stack*) : Void*
     fun x509_verify_cert_error_string = X509_verify_cert_error_string(n : LibC::Long) : LibC::Char*
     fun i2d_x509 = i2d_X509(x : LibCrypto::X509, out : UInt8**) : LibC::Int

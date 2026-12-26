@@ -191,8 +191,67 @@ describe Ngtcp2::ServerTLS do
       pair = Pair.new(client_tls: client_tls, server_tls: tls, server_name: "a.wild.example")
       pair.transmit(from_client: true)
       LibSSL.ssl_ctrl(pair.client.@native.ssl, Ngtcp2::LibOpenSSLExt::CTRL_SET_TLSEXT_HOSTNAME, 0, "server.example".to_unsafe.as(Void*)).should eq 1
-      expect_raises(Ngtcp2::CryptoError) { pair.handshake }.alert.should eq 47
+      # Now that the hook context is resolved in choose_host, OpenSSL enforces
+      # main's CA on ClientHello #2 (alert 48) or verify_server_handshake catches
+      # the SNI change (alert 47).
+      expect_raises(Ngtcp2::CryptoError) { pair.handshake }.alert.in?({47_u8, 48_u8}).should be_true
       pair.destroy
+    end
+
+    it "invalidates old tickets and 0-RTT when an on_server_name hook tightens policy or rotates CAs" do
+      ca_a = strict_context(authority: "ca")
+      ca_b = strict_context(authority: "server")
+      lax = Fixtures.server_context
+      current = lax
+
+      main = Fixtures.server_context
+      main.on_server_name { |name| current if name == "server.example" }
+      tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN, early_data: true)
+
+      # 1) Lax -> strict behind on_server_name must invalidate old tickets and drop 0-RTT.
+      tickets = [] of Ngtcp2::SessionTicket
+      callbacks = Ngtcp2::Callbacks.new.on_session_ticket { |_, ticket| tickets << ticket }
+      Pair.open(callbacks, server_tls: tls) { }
+
+      current = ca_a
+      received_early = false
+      server_callbacks = Ngtcp2::Callbacks.new.on_stream_data { |_, _, _| received_early = true }
+      pair = Pair.new(server_callbacks: server_callbacks, server_tls: tls, ticket: tickets.last, early_data: true)
+      stream = pair.client.open_bidi_stream
+      pair.send(pair.client, stream, "GET /secret".to_slice, fin: true)
+      expect_raises(Ngtcp2::CertificateError) { pair.handshake }.alert.should eq 116
+      received_early.should be_false
+      pair.destroy
+
+      # 2) CA A -> CA B behind on_server_name must invalidate tickets issued under CA A.
+      tickets.clear
+      Pair.open(callbacks, server_tls: tls, client_tls: client_with_certificate) { }
+      current = ca_b
+      reject 48, tls, client_tls: client_with_certificate, ticket: tickets.last
+    end
+
+    it "applies verify params of an unprepared on_server_name host with stdlib ALPN" do
+      main = strict_context
+      host = strict_context
+      host.alpn_protocol = Fixtures::ALPN.first
+      SpecOpenSSL.x509_verify_param_set_depth(Ngtcp2::LibOpenSSLExt.ctx_get0_param(host), 0)
+      main.on_server_name { |name| host if name == "server.example" }
+      tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
+
+      Pair.open(server_tls: tls, client_tls: client_with_certificate) do |pair|
+        param = LibSSL.ssl_get0_param(pair.server.@native.ssl)
+        Ngtcp2::LibOpenSSLExt.x509_verify_param_get_depth(param).should eq 0
+      end
+    end
+
+    it "does not leak the main context's custom verify callback into hosts" do
+      main = strict_context(authority: "server")
+      accept_all = ->(_ok : LibC::Int, _ctx : LibCrypto::X509_STORE_CTX) { 1 }
+      LibSSL.ssl_ctx_set_verify(main, REQUIRE, accept_all)
+      host = strict_context(authority: "server")
+      tls = server(main, {"server.example" => host})
+
+      reject 48, tls, client_tls: client_with_certificate
     end
 
     it "does not bypass mTLS by resuming under a different SNI spelling" do

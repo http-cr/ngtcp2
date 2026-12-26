@@ -73,6 +73,7 @@ module Ngtcp2
         tls = connection.tls.as(ServerTLS)
         connection.restore_matched_host(ssl)
         tls.adopt_context(ssl)
+        connection.check_resumed_client
         if match = tls.select_alpn(Bytes.new(in_, inlen))
           out_.value = in_ + match[0]
           outlen.value = match[1]
