@@ -1,0 +1,1355 @@
+Adds QUIC Stream Resets with Partial Delivery (RESET_STREAM_AT) to ngtcp2 1.27.0,
+as in draft-ietf-quic-reliable-stream-reset-11. ngtcp2 does not have it yet:
+https://github.com/ngtcp2/ngtcp2/issues/1097
+
+The part of the change that concerns the library, without tests and documentation.
+Applied by scripts/build-ngtcp2.sh. Under the license of ngtcp2 (MIT).
+
+diff --git a/lib/includes/ngtcp2/ngtcp2.h b/lib/includes/ngtcp2/ngtcp2.h
+index 3c7c9f1e..9f1cf797 100644
+--- a/lib/includes/ngtcp2/ngtcp2.h
++++ b/lib/includes/ngtcp2/ngtcp2.h
+@@ -1480,7 +1480,8 @@ typedef struct ngtcp2_version_info {
+ } ngtcp2_version_info;
+ 
+ #define NGTCP2_TRANSPORT_PARAMS_V1 1
+-#define NGTCP2_TRANSPORT_PARAMS_VERSION NGTCP2_TRANSPORT_PARAMS_V1
++#define NGTCP2_TRANSPORT_PARAMS_V2 2
++#define NGTCP2_TRANSPORT_PARAMS_VERSION NGTCP2_TRANSPORT_PARAMS_V2
+ 
+ /**
+  * @struct
+@@ -1648,6 +1649,19 @@ typedef struct ngtcp2_transport_params {
+    * this field.
+    */
+   uint8_t version_info_present;
++  /* The following fields have been added since
++     NGTCP2_TRANSPORT_PARAMS_V2. */
++  /**
++   * :member:`reset_stream_at` is nonzero if the local endpoint supports
++   * receiving RESET_STREAM_AT frame.  See `QUIC Stream Resets with
++   * Partial Delivery
++   * <https://datatracker.ietf.org/doc/html/draft-ietf-quic-reliable-stream-reset-11>`_.
++   * If this field is nonzero in the remote transport parameters,
++   * `ngtcp2_conn_shutdown_stream_write_at` can be used.
++   *
++   * .. version-added:: 1.28.0
++   */
++  uint8_t reset_stream_at;
+ } ngtcp2_transport_params;
+ 
+ #define NGTCP2_CONN_INFO_V1 1
+@@ -3050,6 +3064,14 @@ typedef int (*ngtcp2_stream_close)(ngtcp2_conn *conn, uint32_t flags,
+  * :type:`ngtcp2_stream_reset` is invoked when a stream identified by
+  * |stream_id| is reset by a remote endpoint.
+  *
++ * If the remote endpoint resets the stream with RESET_STREAM_AT frame
++ * (see :member:`ngtcp2_transport_params.reset_stream_at`), this callback
++ * is called after all stream data up to Reliable Size have been passed
++ * to :member:`ngtcp2_callbacks.recv_stream_data`.  Those data never have
++ * :macro:`NGTCP2_STREAM_DATA_FLAG_FIN` set.  If the application has
++ * called `ngtcp2_conn_shutdown_stream_read`, this callback is called
++ * without waiting for the data.
++ *
+  * The implementation of this callback should return 0 if it succeeds.
+  * Returning :macro:`NGTCP2_ERR_CALLBACK_FAILURE` makes the library
+  * call return immediately.
+@@ -4897,6 +4919,7 @@ ngtcp2_conn_get_remote_transport_params2(const ngtcp2_conn *conn);
+  * - :member:`ngtcp2_transport_params.initial_max_data`
+  * - :member:`ngtcp2_transport_params.active_connection_id_limit`
+  * - :member:`ngtcp2_transport_params.max_datagram_frame_size`
++ * - :member:`ngtcp2_transport_params.reset_stream_at`
+  *
+  * If |conn| is initialized as server, the following additional fields
+  * are also included:
+@@ -4937,6 +4960,7 @@ ngtcp2_ssize ngtcp2_conn_encode_0rtt_transport_params(ngtcp2_conn *conn,
+  * - :member:`ngtcp2_transport_params.initial_max_data`
+  * - :member:`ngtcp2_transport_params.active_connection_id_limit`
+  * - :member:`ngtcp2_transport_params.max_datagram_frame_size`
++ * - :member:`ngtcp2_transport_params.reset_stream_at`
+  *
+  * If |conn| is initialized as server, the following additional fields
+  * are also included:
+@@ -4984,6 +5008,8 @@ ngtcp2_ssize ngtcp2_conn_encode_0rtt_transport_params2(const ngtcp2_conn *conn,
+  * - :member:`ngtcp2_transport_params.active_connection_id_limit`
+  * - :member:`ngtcp2_transport_params.max_datagram_frame_size` (if
+  *   DATAGRAM extension was negotiated)
++ * - :member:`ngtcp2_transport_params.reset_stream_at` (if
++ *   RESET_STREAM_AT extension was negotiated)
+  *
+  * This function must only be used by client.
+  *
+@@ -5176,7 +5202,8 @@ NGTCP2_EXTERN int ngtcp2_conn_shutdown_stream(ngtcp2_conn *conn, uint32_t flags,
+  * application error codes, and indicates the reason of shutdown.  If
+  * this function succeeds, no further application data is sent to the
+  * remote endpoint.  It discards all data which has not been
+- * acknowledged yet.
++ * acknowledged yet, including the data that
++ * `ngtcp2_conn_shutdown_stream_write_at` has promised to deliver.
+  *
+  * |flags| is currently unused, and should be set to 0.
+  *
+@@ -5196,6 +5223,70 @@ NGTCP2_EXTERN int ngtcp2_conn_shutdown_stream_write(ngtcp2_conn *conn,
+                                                     int64_t stream_id,
+                                                     uint64_t app_error_code);
+ 
++/**
++ * @function
++ *
++ * `ngtcp2_conn_shutdown_stream_write_at` closes write-side of a stream
++ * denoted by |stream_id| abruptly like
++ * `ngtcp2_conn_shutdown_stream_write`, but it guarantees that the first
++ * |reliable_size| bytes of stream data are delivered to the remote
++ * endpoint.  It sends RESET_STREAM_AT frame.  If this function succeeds,
++ * no further application data is accepted.  The data at the offset
++ * |reliable_size| and beyond are not retransmitted.
++ *
++ * |reliable_size| must be less than or equal to the number of bytes
++ * that have been written to the stream, that is the sum of |*pdatalen|
++ * returned from `ngtcp2_conn_writev_stream`.  The data before
++ * |reliable_size| are retransmitted until they are acknowledged.
++ * :member:`ngtcp2_callbacks.acked_stream_data_offset` is called for them
++ * as usual, and the application must keep them until then.  The stream
++ * is closed after both RESET_STREAM_AT frame and those data are
++ * acknowledged.
++ *
++ * The remote endpoint must support RESET_STREAM_AT frame.  An
++ * application can know it by checking
++ * :member:`ngtcp2_transport_params.reset_stream_at` returned from
++ * `ngtcp2_conn_get_remote_transport_params2`.  If |reliable_size| is 0,
++ * this function is equivalent to `ngtcp2_conn_shutdown_stream_write`,
++ * sends RESET_STREAM frame, and does not require the support by the
++ * remote endpoint.
++ *
++ * This function can be called more than once in order to reduce
++ * |reliable_size|.  |app_error_code| is ignored in the subsequent calls.
++ * Because it is not allowed to increase |reliable_size|, this function
++ * does nothing, and returns 0 if the stream has already been reset with
++ * the same or smaller |reliable_size|, which includes the case that
++ * `ngtcp2_conn_shutdown_stream_write` has been called, or the remote
++ * endpoint has sent STOP_SENDING frame.  If STOP_SENDING frame is
++ * received after this function is called, |reliable_size| is reduced to
++ * 0.
++ *
++ * |flags| is currently unused, and should be set to 0.
++ *
++ * This function returns 0 if a stream denoted by |stream_id| is not
++ * found.
++ *
++ * This function returns 0 if it succeeds, or one of the following
++ * negative error codes:
++ *
++ * :macro:`NGTCP2_ERR_NOMEM`
++ *     Out of memory
++ * :macro:`NGTCP2_ERR_INVALID_ARGUMENT`
++ *     |stream_id| refers to a remote unidirectional stream; or
++ *     |reliable_size| is larger than the number of bytes written to the
++ *     stream.
++ * :macro:`NGTCP2_ERR_INVALID_STATE`
++ *     |reliable_size| is nonzero, and the remote endpoint does not
++ *     support RESET_STREAM_AT frame.
++ *
++ * .. version-added:: 1.28.0
++ */
++NGTCP2_EXTERN int ngtcp2_conn_shutdown_stream_write_at(ngtcp2_conn *conn,
++                                                       uint32_t flags,
++                                                       int64_t stream_id,
++                                                       uint64_t app_error_code,
++                                                       uint64_t reliable_size);
++
+ /**
+  * @function
+  *
+diff --git a/lib/ngtcp2_conn.c b/lib/ngtcp2_conn.c
+index 356a197e..a5e8fd57 100644
+--- a/lib/ngtcp2_conn.c
++++ b/lib/ngtcp2_conn.c
+@@ -261,6 +261,52 @@ static int conn_call_stream_reset(ngtcp2_conn *conn, int64_t stream_id,
+   return 0;
+ }
+ 
++/*
++ * conn_handle_pending_reset_stream completes the reset of the receiving
++ * side of |strm| initiated by RESET_STREAM_AT (or RESET_STREAM) frame if
++ * all stream data that must be delivered have been passed to the
++ * application, or the application does not read the stream any more.  It
++ * does nothing if there is no pending reset.  This function must not be
++ * called if there is buffered data which can be passed to the
++ * application without waiting for the remote endpoint.
++ *
++ * This function returns 0 if it succeeds, or one of the following
++ * negative error codes:
++ *
++ * NGTCP2_ERR_CALLBACK_FAILURE
++ *     User callback failed.
++ */
++static int conn_handle_pending_reset_stream(ngtcp2_conn *conn,
++                                            ngtcp2_strm *strm) {
++  int rv;
++
++  if (!(strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_PENDING)) {
++    return 0;
++  }
++
++  if (!(strm->flags & NGTCP2_STRM_FLAG_STOP_SENDING) &&
++      ngtcp2_strm_rx_offset(strm) < strm->rx.reliable_size) {
++    return 0;
++  }
++
++  rv = conn_call_stream_reset(conn, strm->stream_id, strm->rx.last_offset,
++                              strm->rx.app_error_code, strm->stream_user_data);
++  if (rv != 0) {
++    return rv;
++  }
++
++  strm->flags &= ~NGTCP2_STRM_FLAG_RESET_STREAM_PENDING;
++  strm->flags |= NGTCP2_STRM_FLAG_RESET_STREAM_RECVED;
++
++  /* Extend connection flow control window for the amount of data
++     which are not passed to application. */
++  ngtcp2_conn_extend_max_offset(conn, strm->rx.last_offset -
++                                        ngtcp2_strm_rx_offset(strm));
++  ngtcp2_strm_discard_rx_data(strm);
++
++  return 0;
++}
++
+ static int conn_call_recv_stop_sending(ngtcp2_conn *conn, int64_t stream_id,
+                                        uint64_t app_error_code,
+                                        void *stream_user_data) {
+@@ -3896,10 +3942,11 @@ static ngtcp2_ssize conn_write_pkt(ngtcp2_conn *conn, ngtcp2_pkt_info *pi,
+ 
+       switch ((*pfrc)->fr.hd.type) {
+       case NGTCP2_FRAME_RESET_STREAM:
++      case NGTCP2_FRAME_RESET_STREAM_AT:
+         strm =
+           ngtcp2_conn_find_stream(conn, (*pfrc)->fr.reset_stream.stream_id);
+-        if (strm == NULL ||
+-            !ngtcp2_strm_require_retransmit_reset_stream(strm)) {
++        if (strm == NULL || !ngtcp2_strm_require_retransmit_reset_stream(
++                              strm, &(*pfrc)->fr.reset_stream)) {
+           frc = *pfrc;
+           *pfrc = (*pfrc)->next;
+           ngtcp2_frame_chain_objalloc_del(frc, &conn->frc_objalloc, conn->mem);
+@@ -4054,10 +4101,12 @@ static ngtcp2_ssize conn_write_pkt(ngtcp2_conn *conn, ngtcp2_pkt_info *pi,
+           }
+ 
+           nfrc->fr.reset_stream = (ngtcp2_reset_stream){
+-            .type = NGTCP2_FRAME_RESET_STREAM,
++            .type = strm->tx.reliable_size ? NGTCP2_FRAME_RESET_STREAM_AT
++                                           : NGTCP2_FRAME_RESET_STREAM,
+             .stream_id = strm->stream_id,
+             .app_error_code = strm->tx.reset_stream_app_error_code,
+             .final_size = strm->tx.offset,
++            .reliable_size = strm->tx.reliable_size,
+           };
+           *pfrc = nfrc;
+ 
+@@ -4132,6 +4181,27 @@ static ngtcp2_ssize conn_write_pkt(ngtcp2_conn *conn, ngtcp2_pkt_info *pi,
+           }
+         }
+ 
++        if ((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_PENDING) &&
++            (strm->flags & NGTCP2_STRM_FLAG_STOP_SENDING)) {
++          /* An application has called ngtcp2_conn_shutdown_stream_read
++             while we are waiting for the stream data up to Reliable
++             Size.  It does not need them any more. */
++          rv = conn_handle_pending_reset_stream(conn, strm);
++          if (rv != 0) {
++            return rv;
++          }
++
++          rv = ngtcp2_conn_close_stream_if_shut_rdwr(conn, strm);
++          if (rv != 0) {
++            return rv;
++          }
++
++          /* strm might have been deleted, or an application might have
++             changed conn->tx.strmq inside the callback functions.
++             Start over from the top of the queue. */
++          continue;
++        }
++
+         if (strm->flags & NGTCP2_STRM_FLAG_SEND_STREAM_DATA_BLOCKED) {
+           if (!(strm->flags & NGTCP2_STRM_FLAG_SHUT_WR)) {
+             if (conn_should_send_data_blocked(conn)) {
+@@ -7584,6 +7654,7 @@ static int conn_emit_pending_stream_data(ngtcp2_conn *conn, ngtcp2_strm *strm,
+ 
+     sdflags = NGTCP2_STREAM_DATA_FLAG_NONE;
+     if ((strm->flags & NGTCP2_STRM_FLAG_SHUT_RD) &&
++        !(strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_PENDING) &&
+         rx_offset == strm->rx.last_offset) {
+       sdflags |= NGTCP2_STREAM_DATA_FLAG_FIN;
+       strm->flags |= NGTCP2_STRM_FLAG_RX_FIN_DELIVERED;
+@@ -7950,7 +8021,11 @@ static int conn_recv_stream(ngtcp2_conn *conn, const ngtcp2_stream *fr,
+       datalen += ngtcp2_strm_discard_ordered_data(strm, rx_offset);
+       ngtcp2_conn_extend_max_offset(conn, datalen);
+     } else {
++      /* If the stream is reset, it does not end cleanly even if all
++         stream data are received.  stream_reset callback is called
++         instead. */
+       fin = (strm->flags & NGTCP2_STRM_FLAG_SHUT_RD) &&
++            !(strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_PENDING) &&
+             rx_offset == strm->rx.last_offset;
+ 
+       assert(fin || datalen);
+@@ -7980,12 +8055,21 @@ static int conn_recv_stream(ngtcp2_conn *conn, const ngtcp2_stream *fr,
+       return (int)nwrite;
+     }
+   }
++
++  rv = conn_handle_pending_reset_stream(conn, strm);
++  if (rv != 0) {
++    return rv;
++  }
++
+   return ngtcp2_conn_close_stream_if_shut_rdwr(conn, strm);
+ }
+ 
+ /*
+- * conn_reset_stream adds RESET_STREAM frame to the transmission
+- * queue.
++ * conn_reset_stream adds RESET_STREAM frame, or RESET_STREAM_AT frame
++ * if |reliable_size| is nonzero, to the transmission queue.  The stream
++ * data at the offset |reliable_size| and beyond are removed from the
++ * transmission queue.  If the stream has already been reset,
++ * |reliable_size| must be smaller than the current value.
+  *
+  * This function returns 0 if it succeeds, or one of the following
+  * negative error codes:
+@@ -7994,10 +8078,17 @@ static int conn_recv_stream(ngtcp2_conn *conn, const ngtcp2_stream *fr,
+  *     Out of memory.
+  */
+ static int conn_reset_stream(ngtcp2_conn *conn, ngtcp2_strm *strm,
+-                             uint64_t app_error_code) {
+-  strm->flags |= NGTCP2_STRM_FLAG_SEND_RESET_STREAM |
++                             uint64_t app_error_code, uint64_t reliable_size) {
++  strm->flags &= ~NGTCP2_STRM_FLAG_RESET_STREAM_ACKED;
++  /* Set NGTCP2_STRM_FLAG_SHUT_WR so that we don't accidentally send new
++     stream data to this stream. */
++  strm->flags |= NGTCP2_STRM_FLAG_SHUT_WR | NGTCP2_STRM_FLAG_RESET_STREAM |
++                 NGTCP2_STRM_FLAG_SEND_RESET_STREAM |
+                  NGTCP2_STRM_FLAG_TX_RESET_STREAM_APP_ERROR_CODE_SET;
+   strm->tx.reset_stream_app_error_code = app_error_code;
++  strm->tx.reliable_size = reliable_size;
++
++  ngtcp2_strm_streamfrq_trim(strm);
+ 
+   return ngtcp2_conn_tx_strmq_push_if_not(conn, strm);
+ }
+@@ -8040,19 +8131,20 @@ handle_max_remote_streams_extension(uint64_t *punsent_max_remote_streams,
+ }
+ 
+ /*
+- * conn_recv_reset_stream is called when RESET_STREAM |fr| is
+- * received.
++ * conn_recv_reset_stream is called when RESET_STREAM or RESET_STREAM_AT
++ * |fr| is received.
+  *
+  * This function returns 0 if it succeeds, or one of the following
+  * negative error codes:
+  *
+  * NGTCP2_ERR_STREAM_STATE
+- *     RESET_STREAM frame is received to the local stream which is not
+- *     initiated; or RESET_STREAM frame is received to the local
+- *     unidirectional stream
++ *     RESET_STREAM or RESET_STREAM_AT frame is received to the local
++ *     stream which is not initiated; or RESET_STREAM or
++ *     RESET_STREAM_AT frame is received to the local unidirectional
++ *     stream; or the application error code has been changed.
+  * NGTCP2_ERR_STREAM_LIMIT
+- *     RESET_STREAM frame has remote stream ID which is strictly
+- *     greater than the allowed limit.
++ *     RESET_STREAM or RESET_STREAM_AT frame has remote stream ID
++ *     which is strictly greater than the allowed limit.
+  * NGTCP2_ERR_NOMEM
+  *     Out of memory.
+  * NGTCP2_ERR_CALLBACK_FAILURE
+@@ -8156,8 +8248,29 @@ static int conn_recv_reset_stream(ngtcp2_conn *conn,
+     return NGTCP2_ERR_FINAL_SIZE;
+   }
+ 
+-  if (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_RECVED) {
+-    return 0;
++  if (strm->flags & (NGTCP2_STRM_FLAG_RESET_STREAM_PENDING |
++                     NGTCP2_STRM_FLAG_RESET_STREAM_RECVED)) {
++    /* RFC 9000 does not require this check.  Only enforce it if the
++       local endpoint advertised the extension that does. */
++    if (conn->local.transport_params.reset_stream_at &&
++        strm->rx.app_error_code != fr->app_error_code) {
++      return NGTCP2_ERR_STREAM_STATE;
++    }
++
++    /* Reliable Size never increases. */
++    if ((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_RECVED) ||
++        strm->rx.reliable_size <= fr->reliable_size) {
++      return 0;
++    }
++
++    strm->rx.reliable_size = fr->reliable_size;
++
++    rv = conn_handle_pending_reset_stream(conn, strm);
++    if (rv != 0) {
++      return rv;
++    }
++
++    return ngtcp2_conn_close_stream_if_shut_rdwr(conn, strm);
+   }
+ 
+   if (strm->rx.max_offset < fr->final_size) {
+@@ -8170,27 +8283,21 @@ static int conn_recv_reset_stream(ngtcp2_conn *conn,
+     return NGTCP2_ERR_FLOW_CONTROL;
+   }
+ 
+-  rv = conn_call_stream_reset(conn, fr->stream_id, fr->final_size,
+-                              fr->app_error_code, strm->stream_user_data);
+-  if (rv != 0) {
+-    return rv;
+-  }
+-
+   conn->rx.offset += datalen;
+ 
+   strm->rx.last_offset = fr->final_size;
+   strm->flags |= NGTCP2_STRM_FLAG_SHUT_RD |
+-                 NGTCP2_STRM_FLAG_RESET_STREAM_RECVED |
++                 NGTCP2_STRM_FLAG_RESET_STREAM_PENDING |
+                  NGTCP2_STRM_FLAG_RX_APP_ERROR_CODE_SET;
+   strm->rx.app_error_code = fr->app_error_code;
++  strm->rx.reliable_size = fr->reliable_size;
+ 
+-  ngtcp2_strm_set_app_error_code(strm, fr->app_error_code);
++  rv = conn_handle_pending_reset_stream(conn, strm);
++  if (rv != 0) {
++    return rv;
++  }
+ 
+-  /* Extend connection flow control window for the amount of data
+-   which are not passed to application. */
+-  ngtcp2_conn_extend_max_offset(conn,
+-                                fr->final_size - ngtcp2_strm_rx_offset(strm));
+-  ngtcp2_strm_discard_rx_data(strm);
++  ngtcp2_strm_set_app_error_code(strm, fr->app_error_code);
+ 
+   return ngtcp2_conn_close_stream_if_shut_rdwr(conn, strm);
+ }
+@@ -8298,13 +8405,20 @@ static int conn_recv_stop_sending(ngtcp2_conn *conn,
+ 
+   /* No RESET_STREAM is required if we have sent FIN and all data have
+      been acknowledged. */
+-  if (!ngtcp2_strm_is_all_tx_data_fin_acked(strm) &&
+-      !(strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM)) {
+-    strm->flags |= NGTCP2_STRM_FLAG_RESET_STREAM;
+-
+-    rv = conn_reset_stream(conn, strm, fr->app_error_code);
+-    if (rv != 0) {
+-      return rv;
++  if (!ngtcp2_strm_is_all_tx_data_fin_acked(strm)) {
++    if (!(strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM)) {
++      rv = conn_reset_stream(conn, strm, fr->app_error_code, 0);
++      if (rv != 0) {
++        return rv;
++      }
++    } else if (strm->tx.reliable_size && !ngtcp2_strm_is_tx_reset_acked(strm)) {
++      /* The remote endpoint does not read the stream data any more.
++         The application error code must not be changed. */
++      rv =
++        conn_reset_stream(conn, strm, strm->tx.reset_stream_app_error_code, 0);
++      if (rv != 0) {
++        return rv;
++      }
+     }
+   }
+ 
+@@ -10015,6 +10129,7 @@ static ngtcp2_ssize conn_recv_pkt(ngtcp2_conn *conn, const ngtcp2_path *path,
+       case NGTCP2_FRAME_PADDING:
+       case NGTCP2_FRAME_PING:
+       case NGTCP2_FRAME_RESET_STREAM:
++      case NGTCP2_FRAME_RESET_STREAM_AT:
+       case NGTCP2_FRAME_STOP_SENDING:
+       case NGTCP2_FRAME_STREAM:
+       case NGTCP2_FRAME_MAX_DATA:
+@@ -10079,6 +10194,11 @@ static ngtcp2_ssize conn_recv_pkt(ngtcp2_conn *conn, const ngtcp2_path *path,
+       }
+       non_probing_pkt = 1;
+       break;
++    case NGTCP2_FRAME_RESET_STREAM_AT:
++      if (!conn->local.transport_params.reset_stream_at) {
++        return NGTCP2_ERR_PROTO;
++      }
++      /* fall through */
+     case NGTCP2_FRAME_RESET_STREAM:
+       rv = conn_recv_reset_stream(conn, &fr.reset_stream, ts);
+       if (rv != 0) {
+@@ -10988,8 +11108,9 @@ static int conn_handshake_probe_left(const ngtcp2_conn *conn) {
+ /*
+  * conn_validate_early_transport_params_limits validates that the
+  * limits in transport parameters remembered by client for early data
+- * are not reduced.  This function is only used by client and should
+- * only be called when early data is accepted by server.
++ * are not reduced, and the extensions are not disabled.  This function
++ * is only used by client and should only be called when early data is
++ * accepted by server.
+  */
+ static int
+ conn_validate_early_transport_params_limits(const ngtcp2_conn *conn) {
+@@ -11013,7 +11134,9 @@ conn_validate_early_transport_params_limits(const ngtcp2_conn *conn) {
+       conn->early.transport_params.initial_max_streams_uni >
+         params->initial_max_streams_uni ||
+       conn->early.transport_params.max_datagram_frame_size >
+-        params->max_datagram_frame_size) {
++        params->max_datagram_frame_size ||
++      (conn->early.transport_params.reset_stream_at &&
++       !params->reset_stream_at)) {
+     return NGTCP2_ERR_PROTO;
+   }
+ 
+@@ -12363,6 +12486,7 @@ ngtcp2_ssize ngtcp2_conn_encode_0rtt_transport_params2(const ngtcp2_conn *conn,
+   params.initial_max_data = src->initial_max_data;
+   params.active_connection_id_limit = src->active_connection_id_limit;
+   params.max_datagram_frame_size = src->max_datagram_frame_size;
++  params.reset_stream_at = src->reset_stream_at;
+ 
+   if (conn->server) {
+     params.max_idle_timeout = src->max_idle_timeout;
+@@ -12417,6 +12541,7 @@ int ngtcp2_conn_set_0rtt_remote_transport_params(
+     ngtcp2_max(NGTCP2_DEFAULT_ACTIVE_CONNECTION_ID_LIMIT,
+                params->active_connection_id_limit);
+   p->max_datagram_frame_size = params->max_datagram_frame_size;
++  p->reset_stream_at = params->reset_stream_at;
+ 
+   /* we might hit garbage, then set the sane default. */
+   if (params->max_udp_payload_size) {
+@@ -12438,6 +12563,7 @@ int ngtcp2_conn_set_0rtt_remote_transport_params(
+     .initial_max_data = params->initial_max_data,
+     .active_connection_id_limit = params->active_connection_id_limit,
+     .max_datagram_frame_size = params->max_datagram_frame_size,
++    .reset_stream_at = params->reset_stream_at,
+   };
+ 
+   conn_sync_stream_id_limit(conn);
+@@ -13513,8 +13639,7 @@ int ngtcp2_conn_close_stream_if_shut_rdwr(ngtcp2_conn *conn,
+         NGTCP2_STRM_FLAG_SHUT_RDWR &&
+       ((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_RECVED) ||
+        ngtcp2_strm_rx_offset(strm) == strm->rx.last_offset) &&
+-      (((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) &&
+-        (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_ACKED)) ||
++      (ngtcp2_strm_is_tx_reset_acked(strm) ||
+        ngtcp2_strm_is_all_tx_data_fin_acked(strm))) {
+     return ngtcp2_conn_close_stream(conn, strm);
+   }
+@@ -13523,7 +13648,9 @@ int ngtcp2_conn_close_stream_if_shut_rdwr(ngtcp2_conn *conn,
+ 
+ /*
+  * conn_shutdown_stream_write closes send stream with error code
+- * |app_error_code|.  RESET_STREAM frame is scheduled.
++ * |app_error_code|.  RESET_STREAM frame, or RESET_STREAM_AT frame if
++ * |reliable_size| is nonzero, is scheduled.  If the stream has already
++ * been reset, this function only reduces Reliable Size.
+  *
+  * This function returns 0 if it succeeds, or one of the following
+  * negative error codes:
+@@ -13532,21 +13659,25 @@ int ngtcp2_conn_close_stream_if_shut_rdwr(ngtcp2_conn *conn,
+  *     Out of memory.
+  */
+ static int conn_shutdown_stream_write(ngtcp2_conn *conn, ngtcp2_strm *strm,
+-                                      uint64_t app_error_code) {
++                                      uint64_t app_error_code,
++                                      uint64_t reliable_size) {
+   ngtcp2_strm_set_app_error_code(strm, app_error_code);
+ 
+-  if ((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) ||
+-      ngtcp2_strm_is_all_tx_data_fin_acked(strm)) {
++  if (ngtcp2_strm_is_all_tx_data_fin_acked(strm)) {
+     return 0;
+   }
+ 
+-  /* Set this flag so that we don't accidentally send DATA to this
+-     stream. */
+-  strm->flags |= NGTCP2_STRM_FLAG_SHUT_WR | NGTCP2_STRM_FLAG_RESET_STREAM;
++  if (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) {
++    if (strm->tx.reliable_size <= reliable_size ||
++        ngtcp2_strm_is_tx_reset_acked(strm)) {
++      return 0;
++    }
+ 
+-  ngtcp2_strm_streamfrq_clear(strm);
++    /* The application error code must not be changed. */
++    app_error_code = strm->tx.reset_stream_app_error_code;
++  }
+ 
+-  return conn_reset_stream(conn, strm, app_error_code);
++  return conn_reset_stream(conn, strm, app_error_code, reliable_size);
+ }
+ 
+ /*
+@@ -13599,7 +13730,7 @@ int ngtcp2_conn_shutdown_stream(ngtcp2_conn *conn, uint32_t flags,
+   }
+ 
+   if (bidi_stream(stream_id) || conn_local_stream(conn, stream_id)) {
+-    rv = conn_shutdown_stream_write(conn, strm, app_error_code);
++    rv = conn_shutdown_stream_write(conn, strm, app_error_code, 0);
+     if (rv != 0) {
+       return rv;
+     }
+@@ -13623,7 +13754,35 @@ int ngtcp2_conn_shutdown_stream_write(ngtcp2_conn *conn, uint32_t flags,
+     return 0;
+   }
+ 
+-  return conn_shutdown_stream_write(conn, strm, app_error_code);
++  return conn_shutdown_stream_write(conn, strm, app_error_code, 0);
++}
++
++int ngtcp2_conn_shutdown_stream_write_at(ngtcp2_conn *conn, uint32_t flags,
++                                         int64_t stream_id,
++                                         uint64_t app_error_code,
++                                         uint64_t reliable_size) {
++  ngtcp2_strm *strm;
++  (void)flags;
++
++  if (!bidi_stream(stream_id) && !conn_local_stream(conn, stream_id)) {
++    return NGTCP2_ERR_INVALID_ARGUMENT;
++  }
++
++  strm = ngtcp2_conn_find_stream(conn, stream_id);
++  if (strm == NULL) {
++    return 0;
++  }
++
++  if (reliable_size > strm->tx.offset) {
++    return NGTCP2_ERR_INVALID_ARGUMENT;
++  }
++
++  /* RESET_STREAM is sent if |reliable_size| is 0. */
++  if (reliable_size && !conn->remote.transport_params->reset_stream_at) {
++    return NGTCP2_ERR_INVALID_STATE;
++  }
++
++  return conn_shutdown_stream_write(conn, strm, app_error_code, reliable_size);
+ }
+ 
+ int ngtcp2_conn_shutdown_stream_read(ngtcp2_conn *conn, uint32_t flags,
+diff --git a/lib/ngtcp2_conn.h b/lib/ngtcp2_conn.h
+index f8c46c64..d702783d 100644
+--- a/lib/ngtcp2_conn.h
++++ b/lib/ngtcp2_conn.h
+@@ -327,6 +327,7 @@ typedef struct ngtcp2_early_transport_params {
+   uint64_t initial_max_data;
+   uint64_t active_connection_id_limit;
+   uint64_t max_datagram_frame_size;
++  uint8_t reset_stream_at;
+ } ngtcp2_early_transport_params;
+ 
+ typedef struct ngtcp2_frame_counts {
+@@ -1112,6 +1113,7 @@ int ngtcp2_conn_set_remote_transport_params(
+  * - initial_max_data
+  * - active_connection_id_limit
+  * - max_datagram_frame_size (if DATAGRAM extension was negotiated)
++ * - reset_stream_at (if RESET_STREAM_AT extension was negotiated)
+  *
+  * The following fields are ignored:
+  *
+diff --git a/lib/ngtcp2_log.c b/lib/ngtcp2_log.c
+index cc81e3dd..956e2856 100644
+--- a/lib/ngtcp2_log.c
++++ b/lib/ngtcp2_log.c
+@@ -235,6 +235,17 @@ static void log_fr_reset_stream(ngtcp2_log *log, const ngtcp2_pkt_hd *hd,
+     hex(fr->app_error_code), ") final_size=", fr->final_size);
+ }
+ 
++static void log_fr_reset_stream_at(ngtcp2_log *log, const ngtcp2_pkt_hd *hd,
++                                   const ngtcp2_reset_stream *fr,
++                                   const char *dir) {
++  ngtcp2_log_infof_raw(
++    log, NGTCP2_LOG_EVENT_FRM, NGTCP2_LOG_PKT(dir, hd), " RESET_STREAM_AT(0x",
++    hex(fr->type), ") id=0x", hex(fr->stream_id),
++    " app_error_code=", strapperrorcode(fr->app_error_code), "(0x",
++    hex(fr->app_error_code), ") final_size=", fr->final_size,
++    " reliable_size=", fr->reliable_size);
++}
++
+ static void log_fr_connection_close(ngtcp2_log *log, const ngtcp2_pkt_hd *hd,
+                                     const ngtcp2_connection_close *fr,
+                                     const char *dir) {
+@@ -401,6 +412,9 @@ static void log_fr(ngtcp2_log *log, const ngtcp2_pkt_hd *hd,
+   case NGTCP2_FRAME_RESET_STREAM:
+     log_fr_reset_stream(log, hd, &fr->reset_stream, dir);
+     break;
++  case NGTCP2_FRAME_RESET_STREAM_AT:
++    log_fr_reset_stream_at(log, hd, &fr->reset_stream, dir);
++    break;
+   case NGTCP2_FRAME_CONNECTION_CLOSE:
+   case NGTCP2_FRAME_CONNECTION_CLOSE_APP:
+     log_fr_connection_close(log, hd, &fr->connection_close, dir);
+@@ -623,6 +637,9 @@ void ngtcp2_log_remote_tp(ngtcp2_log *log,
+   ngtcp2_log_infof_raw(
+     log, NGTCP2_LOG_EVENT_CRY,
+     NGTCP2_LOG_TP " grease_quic_bit=", params->grease_quic_bit);
++  ngtcp2_log_infof_raw(
++    log, NGTCP2_LOG_EVENT_CRY,
++    NGTCP2_LOG_TP " reset_stream_at=", params->reset_stream_at);
+ 
+   if (params->version_info_present) {
+     ngtcp2_log_infof_raw(log, NGTCP2_LOG_EVENT_CRY,
+diff --git a/lib/ngtcp2_pkt.c b/lib/ngtcp2_pkt.c
+index 06595fe6..28044f1f 100644
+--- a/lib/ngtcp2_pkt.c
++++ b/lib/ngtcp2_pkt.c
+@@ -501,6 +501,7 @@ ngtcp2_ssize ngtcp2_frame_decoder_decode(ngtcp2_frame_decoder *frd,
+   case NGTCP2_FRAME_PADDING:
+     return ngtcp2_pkt_decode_padding_frame(&dest->padding, payload, payloadlen);
+   case NGTCP2_FRAME_RESET_STREAM:
++  case NGTCP2_FRAME_RESET_STREAM_AT:
+     return ngtcp2_pkt_decode_reset_stream_frame(&dest->reset_stream, payload,
+                                                 payloadlen);
+   case NGTCP2_FRAME_CONNECTION_CLOSE:
+@@ -838,11 +839,22 @@ ngtcp2_ssize ngtcp2_pkt_decode_reset_stream_frame(ngtcp2_reset_stream *dest,
+   size_t len = 1 + 1 + 1 + 1;
+   const uint8_t *p;
+   size_t n;
++  uint8_t type;
+ 
+   if (payloadlen < len) {
+     return NGTCP2_ERR_FRAME_ENCODING;
+   }
+ 
++  type = payload[0];
++
++  if (type == NGTCP2_FRAME_RESET_STREAM_AT) {
++    ++len;
++
++    if (payloadlen < len) {
++      return NGTCP2_ERR_FRAME_ENCODING;
++    }
++  }
++
+   p = payload + 1;
+ 
+   n = ngtcp2_get_uvarintlen(p);
+@@ -868,12 +880,30 @@ ngtcp2_ssize ngtcp2_pkt_decode_reset_stream_frame(ngtcp2_reset_stream *dest,
+     return NGTCP2_ERR_FRAME_ENCODING;
+   }
+ 
++  if (type == NGTCP2_FRAME_RESET_STREAM_AT) {
++    p += n;
++    n = ngtcp2_get_uvarintlen(p);
++    len += n - 1;
++
++    if (payloadlen < len) {
++      return NGTCP2_ERR_FRAME_ENCODING;
++    }
++  }
++
+   p = payload + 1;
+ 
+-  dest->type = NGTCP2_FRAME_RESET_STREAM;
++  dest->type = type;
+   p = ngtcp2_get_varint(&dest->stream_id, p);
+   p = ngtcp2_get_uvarint(&dest->app_error_code, p);
+   p = ngtcp2_get_uvarint(&dest->final_size, p);
++  if (type == NGTCP2_FRAME_RESET_STREAM_AT) {
++    p = ngtcp2_get_uvarint(&dest->reliable_size, p);
++    if (dest->reliable_size > dest->final_size) {
++      return NGTCP2_ERR_FRAME_ENCODING;
++    }
++  } else {
++    dest->reliable_size = 0;
++  }
+ 
+   assert((size_t)(p - payload) == len);
+ 
+@@ -1518,6 +1548,7 @@ ngtcp2_ssize ngtcp2_pkt_encode_frame(uint8_t *out, size_t outlen,
+   case NGTCP2_FRAME_PADDING:
+     return ngtcp2_pkt_encode_padding_frame(out, outlen, &fr->padding);
+   case NGTCP2_FRAME_RESET_STREAM:
++  case NGTCP2_FRAME_RESET_STREAM_AT:
+     return ngtcp2_pkt_encode_reset_stream_frame(out, outlen, &fr->reset_stream);
+   case NGTCP2_FRAME_CONNECTION_CLOSE:
+   case NGTCP2_FRAME_CONNECTION_CLOSE_APP:
+@@ -1693,7 +1724,10 @@ ngtcp2_pkt_encode_reset_stream_frame(uint8_t *out, size_t outlen,
+                                      const ngtcp2_reset_stream *fr) {
+   size_t len = 1 + ngtcp2_put_uvarintlen((uint64_t)fr->stream_id) +
+                ngtcp2_put_uvarintlen(fr->app_error_code) +
+-               ngtcp2_put_uvarintlen(fr->final_size);
++               ngtcp2_put_uvarintlen(fr->final_size) +
++               (fr->type == NGTCP2_FRAME_RESET_STREAM_AT
++                  ? ngtcp2_put_uvarintlen(fr->reliable_size)
++                  : 0);
+   uint8_t *p;
+ 
+   if (outlen < len) {
+@@ -1702,10 +1736,13 @@ ngtcp2_pkt_encode_reset_stream_frame(uint8_t *out, size_t outlen,
+ 
+   p = out;
+ 
+-  *p++ = NGTCP2_FRAME_RESET_STREAM;
++  *p++ = (uint8_t)fr->type;
+   p = ngtcp2_put_uvarint(p, (uint64_t)fr->stream_id);
+   p = ngtcp2_put_uvarint(p, fr->app_error_code);
+   p = ngtcp2_put_uvarint(p, fr->final_size);
++  if (fr->type == NGTCP2_FRAME_RESET_STREAM_AT) {
++    p = ngtcp2_put_uvarint(p, fr->reliable_size);
++  }
+ 
+   assert((size_t)(p - out) == len);
+ 
+diff --git a/lib/ngtcp2_pkt.h b/lib/ngtcp2_pkt.h
+index aabd52bb..49dac746 100644
+--- a/lib/ngtcp2_pkt.h
++++ b/lib/ngtcp2_pkt.h
+@@ -177,6 +177,7 @@ typedef struct ngtcp2_pkt_retry {
+ #define NGTCP2_FRAME_CONNECTION_CLOSE 0x1CU
+ #define NGTCP2_FRAME_CONNECTION_CLOSE_APP 0x1DU
+ #define NGTCP2_FRAME_HANDSHAKE_DONE 0x1EU
++#define NGTCP2_FRAME_RESET_STREAM_AT 0x24U
+ #define NGTCP2_FRAME_DATAGRAM 0x30U
+ #define NGTCP2_FRAME_DATAGRAM_LEN 0x31U
+ 
+@@ -241,11 +242,17 @@ typedef struct ngtcp2_padding {
+   size_t len;
+ } ngtcp2_padding;
+ 
++/* ngtcp2_reset_stream represents RESET_STREAM and RESET_STREAM_AT
++   frames. */
+ typedef struct ngtcp2_reset_stream {
+   uint64_t type;
+   int64_t stream_id;
+   uint64_t app_error_code;
+   uint64_t final_size;
++  /* reliable_size is Reliable Size field of RESET_STREAM_AT frame.
++     RESET_STREAM frame does not include this field, and must set it to
++     0. */
++  uint64_t reliable_size;
+ } ngtcp2_reset_stream;
+ 
+ typedef struct ngtcp2_connection_close {
+@@ -577,16 +584,17 @@ ngtcp2_ssize ngtcp2_pkt_decode_padding_frame(ngtcp2_padding *dest,
+                                              size_t payloadlen);
+ 
+ /*
+- * ngtcp2_pkt_decode_reset_stream_frame decodes RESET_STREAM frame
+- * from |payload| of length |payloadlen|.  The result is stored in the
+- * object pointed by |dest|.  RESET_STREAM frame must start at
+- * payload[0].  This function finishes when it decodes one
+- * RESET_STREAM frame, and returns the exact number of bytes read to
+- * decode a frame if it succeeds, or one of the following negative
+- * error codes:
++ * ngtcp2_pkt_decode_reset_stream_frame decodes RESET_STREAM or
++ * RESET_STREAM_AT frame from |payload| of length |payloadlen|.  The
++ * result is stored in the object pointed by |dest|.  RESET_STREAM or
++ * RESET_STREAM_AT frame must start at payload[0].  This function
++ * finishes when it decodes one RESET_STREAM or RESET_STREAM_AT frame,
++ * and returns the exact number of bytes read to decode a frame if it
++ * succeeds, or one of the following negative error codes:
+  *
+  * NGTCP2_ERR_FRAME_ENCODING
+- *     Payload is too short to include RESET_STREAM frame.
++ *     Payload is too short to include RESET_STREAM or RESET_STREAM_AT
++ *     frame; or Reliable Size is larger than Final Size.
+  */
+ ngtcp2_ssize ngtcp2_pkt_decode_reset_stream_frame(ngtcp2_reset_stream *dest,
+                                                   const uint8_t *payload,
+@@ -891,8 +899,9 @@ ngtcp2_ssize ngtcp2_pkt_encode_padding_frame(uint8_t *out, size_t outlen,
+                                              const ngtcp2_padding *fr);
+ 
+ /*
+- * ngtcp2_pkt_encode_reset_stream_frame encodes RESET_STREAM frame
+- * |fr| into the buffer pointed by |out| of length |buflen|.
++ * ngtcp2_pkt_encode_reset_stream_frame encodes RESET_STREAM or
++ * RESET_STREAM_AT frame |fr| into the buffer pointed by |out| of
++ * length |outlen|.
+  *
+  * This function returns the number of bytes written if it succeeds,
+  * or one of the following negative error codes:
+diff --git a/lib/ngtcp2_qlog.c b/lib/ngtcp2_qlog.c
+index cd8fdd69..f2a25ce8 100644
+--- a/lib/ngtcp2_qlog.c
++++ b/lib/ngtcp2_qlog.c
+@@ -478,6 +478,27 @@ static uint8_t *write_reset_stream_frame(uint8_t *p,
+   return p;
+ }
+ 
++static uint8_t *write_reset_stream_at_frame(uint8_t *p,
++                                            const ngtcp2_reset_stream *fr) {
++  /*
++   * {"frame_type":"reset_stream_at","stream_id":0000000000000000000,"error":"unknown","error_code":0000000000000000000,"final_size":0000000000000000000,"reliable_size":0000000000000000000}
++   */
++#define NGTCP2_QLOG_RESET_STREAM_AT_FRAME_OVERHEAD 184
++
++  p = write_verbatim(
++    p, "{\"frame_type\":\"reset_stream_at\",\"error\":\"unknown\",");
++  p = write_pair_number(p, "stream_id", (uint64_t)fr->stream_id);
++  *p++ = ',';
++  p = write_pair_number(p, "error_code", fr->app_error_code);
++  *p++ = ',';
++  p = write_pair_number(p, "final_size", fr->final_size);
++  *p++ = ',';
++  p = write_pair_number(p, "reliable_size", fr->reliable_size);
++  *p++ = '}';
++
++  return p;
++}
++
+ static uint8_t *write_stop_sending_frame(uint8_t *p,
+                                          const ngtcp2_stop_sending *fr) {
+   /*
+@@ -888,6 +909,13 @@ void ngtcp2_qlog_write_frame(ngtcp2_qlog *qlog, const ngtcp2_frame *fr) {
+     }
+     p = write_reset_stream_frame(p, &fr->reset_stream);
+     break;
++  case NGTCP2_FRAME_RESET_STREAM_AT:
++    if (ngtcp2_buf_left(&qlog->buf) <
++        NGTCP2_QLOG_RESET_STREAM_AT_FRAME_OVERHEAD + 1) {
++      return;
++    }
++    p = write_reset_stream_at_frame(p, &fr->reset_stream);
++    break;
+   case NGTCP2_FRAME_STOP_SENDING:
+     if (ngtcp2_buf_left(&qlog->buf) <
+         NGTCP2_QLOG_STOP_SENDING_FRAME_OVERHEAD + 1) {
+@@ -1156,6 +1184,8 @@ void ngtcp2_qlog_parameters_set_transport_params(
+                         params->max_datagram_frame_size);
+   *p++ = ',';
+   p = write_pair_bool(p, "grease_quic_bit", params->grease_quic_bit);
++  *p++ = ',';
++  p = write_pair_bool(p, "reset_stream_at", params->reset_stream_at);
+   p = write_verbatim(p, "}}\n");
+ 
+   qlog->write(qlog->user_data, NGTCP2_QLOG_WRITE_FLAG_NONE, buf,
+diff --git a/lib/ngtcp2_rtb.c b/lib/ngtcp2_rtb.c
+index ac50b10d..42a33b01 100644
+--- a/lib/ngtcp2_rtb.c
++++ b/lib/ngtcp2_rtb.c
+@@ -249,7 +249,8 @@ static ngtcp2_ssize rtb_reclaim_frame(ngtcp2_rtb *rtb, uint8_t flags,
+     switch (frc->fr.hd.type) {
+     case NGTCP2_FRAME_STREAM:
+       strm = ngtcp2_conn_find_stream(conn, fr->stream.stream_id);
+-      if (strm == NULL || (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM)) {
++      if (strm == NULL || ((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) &&
++                           fr->stream.offset >= strm->tx.reliable_size)) {
+         continue;
+       }
+ 
+@@ -258,10 +259,14 @@ static ngtcp2_ssize rtb_reclaim_frame(ngtcp2_rtb *rtb, uint8_t flags,
+       range.begin = fr->stream.offset;
+       range.end =
+         fr->stream.offset + ngtcp2_vec_len(fr->stream.data, fr->stream.datacnt);
++      if (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) {
++        range.end = ngtcp2_min(range.end, strm->tx.reliable_size);
++      }
+       range = ngtcp2_range_intersect(&range, &gap);
+ 
+       if (ngtcp2_range_len(&range) == 0 &&
+-          (!fr->stream.fin || (strm->flags & NGTCP2_STRM_FLAG_FIN_ACKED)) &&
++          (!fr->stream.fin || (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) ||
++           (strm->flags & NGTCP2_STRM_FLAG_FIN_ACKED)) &&
+           /* 0 length STREAM frame with offset == 0 must be
+              retransmitted if no non-empty data are sent to this
+              stream, fin flag is not set, and no data in this stream
+@@ -295,6 +300,10 @@ static ngtcp2_ssize rtb_reclaim_frame(ngtcp2_rtb *rtb, uint8_t flags,
+       ngtcp2_vec_copy(nfrc->fr.stream.data, fr->stream.data,
+                       fr->stream.datacnt);
+ 
++      if (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) {
++        ngtcp2_strm_trim_stream(strm, &nfrc->fr.stream);
++      }
++
+       rv = ngtcp2_strm_streamfrq_push(strm, nfrc);
+       if (rv != 0) {
+         ngtcp2_frame_chain_objalloc_del(nfrc, rtb->frc_objalloc, rtb->mem);
+@@ -381,8 +390,10 @@ static ngtcp2_ssize rtb_reclaim_frame(ngtcp2_rtb *rtb, uint8_t flags,
+     case NGTCP2_FRAME_DATAGRAM_LEN:
+       continue;
+     case NGTCP2_FRAME_RESET_STREAM:
++    case NGTCP2_FRAME_RESET_STREAM_AT:
+       strm = ngtcp2_conn_find_stream(conn, fr->reset_stream.stream_id);
+-      if (strm == NULL || !ngtcp2_strm_require_retransmit_reset_stream(strm)) {
++      if (strm == NULL || !ngtcp2_strm_require_retransmit_reset_stream(
++                            strm, &fr->reset_stream)) {
+         continue;
+       }
+ 
+@@ -727,8 +738,13 @@ static int process_acked_pkt(ngtcp2_rtb_entry *ent, ngtcp2_conn *conn,
+ 
+       break;
+     case NGTCP2_FRAME_RESET_STREAM:
++    case NGTCP2_FRAME_RESET_STREAM_AT:
+       strm = ngtcp2_conn_find_stream(conn, frc->fr.reset_stream.stream_id);
+-      if (strm == NULL) {
++      /* The frame that carries the smaller Reliable Size might have
++         been sent after this frame.  In that case, wait for its
++         acknowledgement. */
++      if (strm == NULL ||
++          frc->fr.reset_stream.reliable_size != strm->tx.reliable_size) {
+         break;
+       }
+ 
+@@ -1508,7 +1524,8 @@ static int rtb_reclaim_frame_on_retry(ngtcp2_rtb *rtb, ngtcp2_conn *conn,
+       sfr = &frc->fr.stream;
+ 
+       strm = ngtcp2_conn_find_stream(conn, sfr->stream_id);
+-      if (!strm || (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM)) {
++      if (!strm || ((strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) &&
++                    !ngtcp2_strm_trim_stream(strm, sfr))) {
+         ngtcp2_frame_chain_objalloc_del(frc, rtb->frc_objalloc, rtb->mem);
+         break;
+       }
+diff --git a/lib/ngtcp2_strm.c b/lib/ngtcp2_strm.c
+index 612c2798..ee45860a 100644
+--- a/lib/ngtcp2_strm.c
++++ b/lib/ngtcp2_strm.c
+@@ -681,6 +681,58 @@ void ngtcp2_strm_streamfrq_clear(ngtcp2_strm *strm) {
+   ngtcp2_ksl_clear(strm->tx.streamfrq);
+ }
+ 
++int ngtcp2_strm_trim_stream(const ngtcp2_strm *strm, ngtcp2_stream *fr) {
++  uint64_t left;
++  size_t i;
++
++  assert(strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM);
++
++  fr->fin = 0;
++
++  if (fr->offset >= strm->tx.reliable_size) {
++    fr->datacnt = 0;
++
++    return 0;
++  }
++
++  left = strm->tx.reliable_size - fr->offset;
++
++  for (i = 0; i < fr->datacnt && left; ++i) {
++    if (fr->data[i].len > left) {
++      fr->data[i].len = (size_t)left;
++    }
++
++    left -= fr->data[i].len;
++  }
++
++  fr->datacnt = i;
++
++  return fr->datacnt > 0;
++}
++
++void ngtcp2_strm_streamfrq_trim(ngtcp2_strm *strm) {
++  ngtcp2_frame_chain *frc;
++  ngtcp2_ksl_it it;
++
++  if (strm->tx.streamfrq == NULL) {
++    return;
++  }
++
++  for (it = ngtcp2_ksl_begin(strm->tx.streamfrq); !ngtcp2_ksl_it_end(&it);) {
++    frc = ngtcp2_ksl_it_get(&it);
++
++    if (ngtcp2_strm_trim_stream(strm, &frc->fr.stream)) {
++      ngtcp2_ksl_it_next(&it);
++
++      continue;
++    }
++
++    ngtcp2_ksl_remove_hint(strm->tx.streamfrq, &it, &it,
++                           &frc->fr.stream.offset);
++    ngtcp2_frame_chain_objalloc_del(frc, strm->frc_objalloc, strm->mem);
++  }
++}
++
+ int ngtcp2_strm_is_tx_queued(const ngtcp2_strm *strm) {
+   return strm->pe.index != NGTCP2_PQ_BAD_INDEX;
+ }
+@@ -699,6 +751,12 @@ int ngtcp2_strm_is_all_tx_data_fin_acked(const ngtcp2_strm *strm) {
+          ngtcp2_strm_is_all_tx_data_acked(strm);
+ }
+ 
++int ngtcp2_strm_is_tx_reset_acked(const ngtcp2_strm *strm) {
++  return (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM) &&
++         (strm->flags & NGTCP2_STRM_FLAG_RESET_STREAM_ACKED) &&
++         ngtcp2_strm_get_acked_offset(strm) >= strm->tx.reliable_size;
++}
++
+ ngtcp2_range ngtcp2_strm_get_unacked_range_after(const ngtcp2_strm *strm,
+                                                  uint64_t offset) {
+   if (strm->tx.acked_offset == NULL) {
+@@ -779,8 +837,12 @@ void ngtcp2_strm_set_app_error_code(ngtcp2_strm *strm,
+   strm->app_error_code = app_error_code;
+ }
+ 
+-int ngtcp2_strm_require_retransmit_reset_stream(const ngtcp2_strm *strm) {
+-  return !ngtcp2_strm_is_all_tx_data_fin_acked(strm);
++int ngtcp2_strm_require_retransmit_reset_stream(const ngtcp2_strm *strm,
++                                                const ngtcp2_reset_stream *fr) {
++  /* If Reliable Size has been reduced, the frame that carries the new
++     value supersedes |fr|. */
++  return fr->reliable_size == strm->tx.reliable_size &&
++         !ngtcp2_strm_is_all_tx_data_fin_acked(strm);
+ }
+ 
+ int ngtcp2_strm_require_retransmit_stop_sending(const ngtcp2_strm *strm) {
+diff --git a/lib/ngtcp2_strm.h b/lib/ngtcp2_strm.h
+index ee8e41f4..64851565 100644
+--- a/lib/ngtcp2_strm.h
++++ b/lib/ngtcp2_strm.h
+@@ -50,19 +50,24 @@ typedef struct ngtcp2_frame_chain ngtcp2_frame_chain;
+ #define NGTCP2_STRM_FLAG_SHUT_WR 0x02U
+ #define NGTCP2_STRM_FLAG_SHUT_RDWR                                             \
+   (NGTCP2_STRM_FLAG_SHUT_RD | NGTCP2_STRM_FLAG_SHUT_WR)
+-/* NGTCP2_STRM_FLAG_RESET_STREAM indicates that RESET_STREAM is sent
+-   from the local endpoint.  In this case, NGTCP2_STRM_FLAG_SHUT_WR is
+-   also set. */
++/* NGTCP2_STRM_FLAG_RESET_STREAM indicates that RESET_STREAM or
++   RESET_STREAM_AT is sent from the local endpoint.  In this case,
++   NGTCP2_STRM_FLAG_SHUT_WR is also set.  The stream data before
++   ngtcp2_strm.tx.reliable_size must be delivered to the remote
++   endpoint. */
+ #define NGTCP2_STRM_FLAG_RESET_STREAM 0x04U
+ /* NGTCP2_STRM_FLAG_RESET_STREAM_RECVED indicates that RESET_STREAM is
+-   received from the remote endpoint.  In this case,
++   received from the remote endpoint, or RESET_STREAM_AT is received
++   from the remote endpoint, and all stream data that must be delivered
++   have been passed to an application.  In this case,
+    NGTCP2_STRM_FLAG_SHUT_RD is also set. */
+ #define NGTCP2_STRM_FLAG_RESET_STREAM_RECVED 0x08U
+ /* NGTCP2_STRM_FLAG_STOP_SENDING indicates that STOP_SENDING is sent
+    from the local endpoint. */
+ #define NGTCP2_STRM_FLAG_STOP_SENDING 0x10U
+ /* NGTCP2_STRM_FLAG_RESET_STREAM_ACKED indicates that the outgoing
+-   RESET_STREAM is acknowledged by peer. */
++   RESET_STREAM or RESET_STREAM_AT that carries the current
++   ngtcp2_strm.tx.reliable_size is acknowledged by peer. */
+ #define NGTCP2_STRM_FLAG_RESET_STREAM_ACKED 0x20U
+ /* NGTCP2_STRM_FLAG_FIN_ACKED indicates that a STREAM with FIN bit set
+    is acknowledged by a remote endpoint. */
+@@ -79,8 +84,8 @@ typedef struct ngtcp2_frame_chain ngtcp2_frame_chain;
+ /* NGTCP2_STRM_FLAG_SEND_STOP_SENDING is set when STOP_SENDING frame
+    should be sent. */
+ #define NGTCP2_STRM_FLAG_SEND_STOP_SENDING 0x200U
+-/* NGTCP2_STRM_FLAG_SEND_RESET_STREAM is set when RESET_STREAM frame
+-   should be sent. */
++/* NGTCP2_STRM_FLAG_SEND_RESET_STREAM is set when RESET_STREAM or
++   RESET_STREAM_AT frame should be sent. */
+ #define NGTCP2_STRM_FLAG_SEND_RESET_STREAM 0x400U
+ /* NGTCP2_STRM_FLAG_STOP_SENDING_RECVED indicates that STOP_SENDING is
+    received from the remote endpoint.  In this case,
+@@ -106,6 +111,13 @@ typedef struct ngtcp2_frame_chain ngtcp2_frame_chain;
+    ngtcp2_callbacks.recv_stream_data with
+    NGTCP2_STREAM_DATA_FLAG_FIN. */
+ #define NGTCP2_STRM_FLAG_RX_FIN_DELIVERED 0x40000U
++/* NGTCP2_STRM_FLAG_RESET_STREAM_PENDING indicates that RESET_STREAM_AT
++   is received from the remote endpoint, but the stream data before
++   ngtcp2_strm.rx.reliable_size have not been passed to an application
++   yet.  In this case, NGTCP2_STRM_FLAG_SHUT_RD is also set.  When all
++   those data are passed, or they are no longer needed, this flag is
++   replaced with NGTCP2_STRM_FLAG_RESET_STREAM_RECVED. */
++#define NGTCP2_STRM_FLAG_RESET_STREAM_PENDING 0x80000U
+ 
+ typedef struct ngtcp2_strm ngtcp2_strm;
+ 
+@@ -168,6 +180,13 @@ struct ngtcp2_strm {
+            This field is eventually passed to ngtcp2_stream_close2
+            callback as tx_app_error_code parameter. */
+         uint64_t reset_stream_app_error_code;
++        /* reliable_size is the size of stream data from the beginning
++           that must be delivered to the remote endpoint even if the
++           stream is reset.  This field is only meaningful if
++           NGTCP2_STRM_FLAG_RESET_STREAM is set.  0 means that no data
++           is retransmitted, and RESET_STREAM is sent instead of
++           RESET_STREAM_AT. */
++        uint64_t reliable_size;
+       } tx;
+ 
+       struct {
+@@ -192,11 +211,17 @@ struct ngtcp2_strm {
+         /* window is the stream-level flow control window size. */
+         uint64_t window;
+         /* app_error_code is the application error code that is
+-           received in RESET_STREAM frame.  If this field is set,
+-           NGTCP2_STRM_FLAG_RX_APP_ERROR_CODE_SET is set.  This field
+-           is eventually passed to ngtcp2_stream_close2 callback as
+-           rx_app_error_code parameter. */
++           received in RESET_STREAM or RESET_STREAM_AT frame.  If this
++           field is set, NGTCP2_STRM_FLAG_RX_APP_ERROR_CODE_SET is set.
++           This field is eventually passed to ngtcp2_stream_close2
++           callback as rx_app_error_code parameter. */
+         uint64_t app_error_code;
++        /* reliable_size is the smallest Reliable Size received in
++           RESET_STREAM_AT frame.  RESET_STREAM frame is treated as if
++           it had Reliable Size of 0.  This field is only meaningful if
++           either NGTCP2_STRM_FLAG_RESET_STREAM_PENDING or
++           NGTCP2_STRM_FLAG_RESET_STREAM_RECVED is set. */
++        uint64_t reliable_size;
+       } rx;
+ 
+       const ngtcp2_mem *mem;
+@@ -323,6 +348,25 @@ int ngtcp2_strm_streamfrq_empty(const ngtcp2_strm *strm);
+  */
+ void ngtcp2_strm_streamfrq_clear(ngtcp2_strm *strm);
+ 
++/*
++ * ngtcp2_strm_streamfrq_trim removes the stream data that do not have
++ * to be delivered reliably because of stream reset from
++ * strm->tx.streamfrq.  NGTCP2_STRM_FLAG_RESET_STREAM must be set in
++ * strm->flags.
++ */
++void ngtcp2_strm_streamfrq_trim(ngtcp2_strm *strm);
++
++/*
++ * ngtcp2_strm_trim_stream trims |fr| so that it only contains the
++ * stream data that must be delivered reliably after the stream is
++ * reset.  fin is also removed because RESET_STREAM_AT tells the final
++ * size to the remote endpoint.  NGTCP2_STRM_FLAG_RESET_STREAM must be
++ * set in strm->flags.
++ *
++ * This function returns nonzero if |fr| still contains stream data.
++ */
++int ngtcp2_strm_trim_stream(const ngtcp2_strm *strm, ngtcp2_stream *fr);
++
+ /*
+  * ngtcp2_strm_is_tx_queued returns nonzero if |strm| is queued.
+  */
+@@ -361,6 +405,13 @@ uint64_t ngtcp2_strm_get_acked_offset(const ngtcp2_strm *strm);
+  */
+ int ngtcp2_strm_ack_data(ngtcp2_strm *strm, uint64_t offset, uint64_t len);
+ 
++/*
++ * ngtcp2_strm_is_tx_reset_acked returns nonzero if the outgoing stream
++ * is reset, and the remote endpoint has acknowledged both the reset and
++ * all stream data that must be delivered reliably.
++ */
++int ngtcp2_strm_is_tx_reset_acked(const ngtcp2_strm *strm);
++
+ /*
+  * ngtcp2_strm_set_app_error_code sets |app_error_code| to |strm| and
+  * set NGTCP2_STRM_FLAG_APP_ERROR_CODE_SET flag.  If the flag is
+@@ -370,9 +421,10 @@ void ngtcp2_strm_set_app_error_code(ngtcp2_strm *strm, uint64_t app_error_code);
+ 
+ /*
+  * ngtcp2_strm_require_retransmit_reset_stream returns nonzero if
+- * RESET_STREAM frame should be retransmitted.
++ * RESET_STREAM or RESET_STREAM_AT frame |fr| should be retransmitted.
+  */
+-int ngtcp2_strm_require_retransmit_reset_stream(const ngtcp2_strm *strm);
++int ngtcp2_strm_require_retransmit_reset_stream(const ngtcp2_strm *strm,
++                                                const ngtcp2_reset_stream *fr);
+ 
+ /*
+  * ngtcp2_strm_require_retransmit_stop_sending returns nonzero if
+diff --git a/lib/ngtcp2_transport_params.c b/lib/ngtcp2_transport_params.c
+index b9a0d33b..69200b3b 100644
+--- a/lib/ngtcp2_transport_params.c
++++ b/lib/ngtcp2_transport_params.c
+@@ -34,21 +34,13 @@
+ 
+ void ngtcp2_transport_params_default_versioned(
+   int transport_params_version, ngtcp2_transport_params *params) {
+-  size_t len;
+-
+-  switch (transport_params_version) {
+-  case NGTCP2_TRANSPORT_PARAMS_VERSION:
+-    len = sizeof(*params);
+-
+-    break;
+-  default:
+-    ngtcp2_unreachable();
+-  }
++  size_t len = ngtcp2_transport_paramslen_version(transport_params_version);
+ 
+   memset(params, 0, len);
+ 
+   switch (transport_params_version) {
+   case NGTCP2_TRANSPORT_PARAMS_VERSION:
++  case NGTCP2_TRANSPORT_PARAMS_V1:
+     params->max_udp_payload_size = NGTCP2_DEFAULT_MAX_RECV_UDP_PAYLOAD_SIZE;
+     params->active_connection_id_limit =
+       NGTCP2_DEFAULT_ACTIVE_CONNECTION_ID_LIMIT;
+@@ -233,6 +225,9 @@ ngtcp2_ssize ngtcp2_transport_params_encode_versioned(
+   if (params->grease_quic_bit) {
+     len += zero_paramlen(NGTCP2_TRANSPORT_PARAM_GREASE_QUIC_BIT);
+   }
++  if (params->reset_stream_at) {
++    len += zero_paramlen(NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT);
++  }
+   if (params->version_info_present) {
+     version_infolen =
+       sizeof(uint32_t) + params->version_info.available_versionslen;
+@@ -378,6 +373,10 @@ ngtcp2_ssize ngtcp2_transport_params_encode_versioned(
+     p = write_zero_param(p, NGTCP2_TRANSPORT_PARAM_GREASE_QUIC_BIT);
+   }
+ 
++  if (params->reset_stream_at) {
++    p = write_zero_param(p, NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT);
++  }
++
+   if (params->version_info_present) {
+     p = ngtcp2_put_uvarint(p, NGTCP2_TRANSPORT_PARAM_VERSION_INFORMATION);
+     p = ngtcp2_put_uvarint(p, version_infolen);
+@@ -735,6 +734,12 @@ int ngtcp2_transport_params_decode_versioned(int transport_params_version,
+       }
+       params->grease_quic_bit = 1;
+       break;
++    case NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT:
++      if (decode_zero_param(&p, end) != 0) {
++        return NGTCP2_ERR_MALFORMED_TRANSPORT_PARAM;
++      }
++      params->reset_stream_at = 1;
++      break;
+     case NGTCP2_TRANSPORT_PARAM_VERSION_INFORMATION:
+       if (decode_varint(&valuelen, &p, end) != 0) {
+         return NGTCP2_ERR_MALFORMED_TRANSPORT_PARAM;
+@@ -866,14 +871,8 @@ static void transport_params_copy(ngtcp2_transport_params *dest,
+                                   int transport_params_version) {
+   assert(transport_params_version != NGTCP2_TRANSPORT_PARAMS_VERSION);
+ 
+-  switch (transport_params_version) {
+-  case NGTCP2_TRANSPORT_PARAMS_V1:
+-    memcpy(dest, src,
+-           offsetof(ngtcp2_transport_params, version_info_present) +
+-             sizeof(src->version_info_present));
+-
+-    break;
+-  }
++  memcpy(dest, src,
++         ngtcp2_transport_paramslen_version(transport_params_version));
+ }
+ 
+ const ngtcp2_transport_params *
+@@ -898,3 +897,17 @@ void ngtcp2_transport_params_convert_to_old(
+ 
+   transport_params_copy(dest, src, transport_params_version);
+ }
++
++size_t ngtcp2_transport_paramslen_version(int transport_params_version) {
++  ngtcp2_transport_params params;
++
++  switch (transport_params_version) {
++  case NGTCP2_TRANSPORT_PARAMS_VERSION:
++    return sizeof(params);
++  case NGTCP2_TRANSPORT_PARAMS_V1:
++    return offsetof(ngtcp2_transport_params, version_info_present) +
++           sizeof(params.version_info_present);
++  default:
++    ngtcp2_unreachable();
++  }
++}
+diff --git a/lib/ngtcp2_transport_params.h b/lib/ngtcp2_transport_params.h
+index 0ea85edb..2b32a22c 100644
+--- a/lib/ngtcp2_transport_params.h
++++ b/lib/ngtcp2_transport_params.h
+@@ -55,6 +55,8 @@ typedef uint64_t ngtcp2_transport_param_id;
+ /* https://datatracker.ietf.org/doc/html/rfc9221 */
+ #define NGTCP2_TRANSPORT_PARAM_MAX_DATAGRAM_FRAME_SIZE 0x20U
+ #define NGTCP2_TRANSPORT_PARAM_GREASE_QUIC_BIT 0x2AB2U
++/* draft-ietf-quic-reliable-stream-reset-11 */
++#define NGTCP2_TRANSPORT_PARAM_RESET_STREAM_AT 0x1DU
+ /* https://datatracker.ietf.org/doc/html/rfc9368 */
+ #define NGTCP2_TRANSPORT_PARAM_VERSION_INFORMATION 0x11U
+ 
+@@ -115,4 +117,10 @@ void ngtcp2_transport_params_convert_to_old(int transport_params_version,
+                                             ngtcp2_transport_params *dest,
+                                             const ngtcp2_transport_params *src);
+ 
++/*
++ * ngtcp2_transport_paramslen_version returns the effective length of
++ * ngtcp2_transport_params at the version |transport_params_version|.
++ */
++size_t ngtcp2_transport_paramslen_version(int transport_params_version);
++
+ #endif /* !defined(NGTCP2_TRANSPORT_PARAMS_H) */

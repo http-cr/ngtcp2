@@ -33,6 +33,9 @@ module Ngtcp2
         OPENSSL = {{ "`if test -e '#{libdir}/libssl.#{extension}'; then printf '%s ' '#{libdir}/libssl.#{extension}' '#{libdir}/libcrypto.#{extension}'; " +
                        "else pkg-config --libs --silence-errors libssl libcrypto || printf %s '-lssl -lcrypto'; fi`" }}
       {% end %}
+      # Whether ngtcp2 can reset streams with partial delivery. If not, it lacks a function,
+      # and has a shorter version of the transport parameters.
+      RESET_STREAM_AT = {{ config.includes?("RESET_STREAM_AT=1") }}
     {% end %}
   end
 end

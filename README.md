@@ -16,6 +16,7 @@ it does not give you an `IO` per stream.
 - Memory safe: a connection keeps alive everything C points to, methods raise
   after `#destroy`, and callbacks may raise or destroy the connection
 - No allocations and no copies of stream data per packet
+- Stream resets with partial delivery (RESET_STREAM_AT), see [below](#partial-delivery)
 
 ## Installation
 
@@ -35,8 +36,8 @@ compiler. It picks one of these, in this order:
 | OpenSSL of the system | ngtcp2 of the system | Result |
 |---|---|---|
 | 3.5 or later | 1.26 or later, for the same OpenSSL | uses both |
-| 3.5 or later | missing or unsuitable | builds ngtcp2 (needs CMake) |
-| older | any | builds OpenSSL and ngtcp2 (needs CMake, Perl and make; takes minutes) |
+| 3.5 or later | missing or unsuitable | builds ngtcp2 (needs CMake and patch) |
+| older | any | builds OpenSSL and ngtcp2 (needs CMake, patch, Perl and make; takes minutes) |
 
 Sources are downloaded from the projects' releases on GitHub, and their SHA-256
 checksums are verified. Libraries are built in the `ext` directory of the shard,
@@ -252,6 +253,31 @@ tls = Ngtcp2::ServerTLS.new(context, alpn: {"h3"}, hosts: {"members.example.com"
 
 Contexts can be shared with TLS over TCP: protocols, versions and verifiers for QUIC
 are set per connection.
+
+### Partial delivery
+
+With [RESET_STREAM_AT](https://datatracker.ietf.org/doc/html/draft-ietf-quic-reliable-stream-reset-11),
+a stream can be reset so that its beginning arrives nevertheless. WebTransport needs that. ngtcp2 1.27
+[does not have it](https://github.com/ngtcp2/ngtcp2/issues/1097), so when `scripts/build-ngtcp2.sh` builds
+ngtcp2, it adds it with a patch (`patches/ngtcp2-reset-stream-at.patch`). A copy of the system is used
+as it is. `Ngtcp2.reset_stream_at?` tells whether it is there; set `NGTCP2_BUNDLED=1` while running
+`shards install` or the script to get it on any system.
+
+Nothing changes unless both sides ask for it:
+
+```crystal
+params = Ngtcp2::TransportParams.new
+params.reset_stream_at = true if Ngtcp2.reset_stream_at?
+```
+
+If the peer has set it too, this makes the first 9 bytes of a stream arrive before the reset:
+
+```crystal
+def give_up(connection : Ngtcp2::Connection, stream_id : Int64) : Nil
+  allowed = connection.remote_transport_params.try(&.reset_stream_at?)
+  connection.shutdown_stream_write(stream_id, 42_u64, reliable_size: allowed ? 9 : 0)
+end
+```
 
 ## Rules
 

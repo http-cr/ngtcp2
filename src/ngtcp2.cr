@@ -64,6 +64,15 @@ module Ngtcp2
     LibNgtcp2.is_reserved_version(version) != 0
   end
 
+  # Whether this build of ngtcp2 can reset streams with partial delivery, which is a
+  # [draft](https://datatracker.ietf.org/doc/html/draft-ietf-quic-reliable-stream-reset-11).
+  # See `TransportParams#reset_stream_at=` and `Connection#shutdown_stream_write`.
+  #
+  # The copy that `scripts/build-ngtcp2.sh` builds can, those of the system cannot so far.
+  def self.reset_stream_at? : Bool
+    Link::RESET_STREAM_AT
+  end
+
   # Whether *stream_id* names a bidirectional stream.
   def self.bidi_stream?(stream_id : Int64) : Bool
     stream_id & 0x2 == 0

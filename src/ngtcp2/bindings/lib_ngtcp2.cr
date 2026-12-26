@@ -23,7 +23,7 @@ module Ngtcp2
     PROTO_VER_V2 = 0x6b3343cf_u32
 
     SETTINGS_VERSION         = 5
-    TRANSPORT_PARAMS_VERSION = 1
+    TRANSPORT_PARAMS_VERSION = {{ Link::RESET_STREAM_AT ? 2 : 1 }}
     CALLBACKS_VERSION        = 6
     PKT_INFO_VERSION         = 1
     CONN_INFO_VERSION        = 2
@@ -270,6 +270,8 @@ module Ngtcp2
       grease_quic_bit : UInt8
       version_info : VersionInfo
       version_info_present : UInt8
+      # Padding in version 1.
+      reset_stream_at : UInt8
     end
 
     struct PktHd
@@ -409,6 +411,7 @@ module Ngtcp2
     fun conn_open_uni_stream = ngtcp2_conn_open_uni_stream(conn : Conn*, pstream_id : Int64*, stream_user_data : Void*) : Int32
     fun conn_shutdown_stream = ngtcp2_conn_shutdown_stream(conn : Conn*, flags : UInt32, stream_id : Int64, app_error_code : UInt64) : Int32
     fun conn_shutdown_stream_write = ngtcp2_conn_shutdown_stream_write(conn : Conn*, flags : UInt32, stream_id : Int64, app_error_code : UInt64) : Int32
+    fun conn_shutdown_stream_write_at = ngtcp2_conn_shutdown_stream_write_at(conn : Conn*, flags : UInt32, stream_id : Int64, app_error_code : UInt64, reliable_size : UInt64) : Int32
     fun conn_shutdown_stream_read = ngtcp2_conn_shutdown_stream_read(conn : Conn*, flags : UInt32, stream_id : Int64, app_error_code : UInt64) : Int32
     fun conn_is_local_stream = ngtcp2_conn_is_local_stream2(conn : Conn*, stream_id : Int64) : Int32
     fun conn_extend_max_stream_offset = ngtcp2_conn_extend_max_stream_offset(conn : Conn*, stream_id : Int64, datalen : UInt64) : Int32

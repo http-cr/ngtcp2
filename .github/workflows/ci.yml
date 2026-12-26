@@ -77,7 +77,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ext
-          key: ext-${{ matrix.os }}-${{ matrix.env }}-${{ hashFiles('scripts/build-ngtcp2.sh') }}
+          key: ext-${{ matrix.os }}-${{ matrix.env }}-${{ hashFiles('scripts/build-ngtcp2.sh', 'patches/*') }}
       - name: Build the libraries
         run: |
           env ${{ matrix.env }} scripts/build-ngtcp2.sh

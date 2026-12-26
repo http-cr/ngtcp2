@@ -111,6 +111,25 @@ describe "session resumption" do
     end
   end
 
+  if Ngtcp2.reset_stream_at?
+    it "is refused by a server that does not know partial delivery any more" do
+      tls = Fixtures.server_tls(early_data: true)
+      params = Fixtures.params
+      params.reset_stream_at = true
+      ticket = ticket_from(tls, server_params: params)
+      resume(ticket, tls, params) do |pair|
+        pair.client.remote_transport_params.try(&.reset_stream_at?).should be_true
+        pair.handshake
+        pair.client.early_data_status.accepted?.should be_true
+      end
+      resume(ticket_from(tls, server_params: params), tls) do |pair|
+        pair.handshake
+        pair.client.early_data_status.rejected?.should be_true
+        pair.client.remote_transport_params.try(&.reset_stream_at?).should be_false
+      end
+    end
+  end
+
   it "is refused by a server on which something else changed that early data relies on" do
     context = Fixtures.server_context
     tls = {"a", "a", "b"}.map do |settings|

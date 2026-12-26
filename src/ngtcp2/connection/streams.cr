@@ -45,8 +45,24 @@ module Ngtcp2
 
     # Gives up sending on the stream (RESET_STREAM). Data that was not
     # acknowledged may never arrive. Does nothing if the stream does not exist.
-    def shutdown_stream_write(stream_id : Int64, error_code : UInt64) : Nil
-      shutdown(error_code) { |conn| LibNgtcp2.conn_shutdown_stream_write(conn, 0, stream_id, error_code) }
+    #
+    # The first *reliable_size* bytes of the stream do arrive (RESET_STREAM_AT). They must be
+    # kept until they are acknowledged, as always. This needs a peer that allows it, see
+    # `TransportParams#reset_stream_at?` of `#remote_transport_params`: else it raises
+    # `LibraryError` with `ErrorCode::InvalidState`. It raises one with
+    # `ErrorCode::InvalidArgument` if `#write_stream` has not taken that much yet.
+    #
+    # Can be called again to promise less, but not more. The first *error_code* counts.
+    def shutdown_stream_write(stream_id : Int64, error_code : UInt64, *, reliable_size : Int = 0) : Nil
+      reliable_size = Ngtcp2.varint(reliable_size, "reliable_size")
+      shutdown(error_code) do |conn|
+        {% if Link::RESET_STREAM_AT %}
+          LibNgtcp2.conn_shutdown_stream_write_at(conn, 0, stream_id, error_code, reliable_size)
+        {% else %}
+          next ErrorCode::InvalidState.value if reliable_size > 0
+          LibNgtcp2.conn_shutdown_stream_write(conn, 0, stream_id, error_code)
+        {% end %}
+      end
     end
 
     # Asks the peer to stop sending on the stream (STOP_SENDING). No more data of

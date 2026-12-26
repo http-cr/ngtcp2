@@ -77,6 +77,14 @@ module ABI
   # Members added by the bindings to describe padding.
   PADDING = {"PktInfo.alignment"}
 
+  # What only an ngtcp2 with RESET_STREAM_AT has.
+  RESET_STREAM_AT = {"TransportParams.reset_stream_at", "ngtcp2_conn_shutdown_stream_write_at"}
+
+  # Whether the library in use does not have this function or struct member.
+  def self.missing?(name : String) : Bool
+    PADDING.includes?(name) || (!Ngtcp2.reset_stream_at? && RESET_STREAM_AT.includes?(name))
+  end
+
   OPENSSL_CONSTANTS = {
     "CTRL_SET_TLSEXT_HOSTNAME"              => "SSL_CTRL_SET_TLSEXT_HOSTNAME",
     "CTRL_SET_SESS_CACHE_MODE"              => "SSL_CTRL_SET_SESS_CACHE_MODE",
@@ -158,7 +166,7 @@ module ABI
         {name, type}
       end
       Function.new(match[1], parameters, match[3]? || "Void")
-    end
+    end.reject { |function| missing?(function.name) }
   end
 
   # Callback types: name to parameter types and result type.
@@ -209,7 +217,7 @@ module ABI
             code << equal("sizeof(#{c_name})", sizeof({{ type }}))
             code << equal("_Alignof(#{c_name})", alignof({{ type }}))
             {% for member in type.instance_vars %}
-              unless PADDING.includes?({{ "#{name}.#{member.name}" }})
+              unless missing?({{ "#{name}.#{member.name}" }})
                 code << equal("sizeof(((#{c_name} *)0)->{{ member.name }})", {{ member.type <= Proc ? 8 : "sizeof(#{member.type})".id }})
                 code << equal("offsetof(#{c_name}, {{ member.name }})", offsetof({{ type }}, @{{ member.name }}))
               end

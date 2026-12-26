@@ -160,6 +160,24 @@ module Ngtcp2
       value
     end
 
+    # Allows the peer to reset streams with partial delivery: with RESET_STREAM_AT, which says
+    # how much of the stream arrives nevertheless. `Callbacks#on_stream_reset` is called after
+    # that much was received. False by default.
+    #
+    # If the peer has set it, `Connection#shutdown_stream_write` can do the same.
+    def reset_stream_at? : Bool
+      Ngtcp2.reset_stream_at? && @native.reset_stream_at != 0
+    end
+
+    # Raises `IncompatibleLibraryError` unless `Ngtcp2.reset_stream_at?`.
+    def reset_stream_at=(value : Bool)
+      if value && !Ngtcp2.reset_stream_at?
+        raise IncompatibleLibraryError.new("This build of ngtcp2 has no RESET_STREAM_AT; run scripts/build-ngtcp2.sh with NGTCP2_BUNDLED=1")
+      end
+      @native.reset_stream_at = value ? 1_u8 : 0_u8
+      value
+    end
+
     # An address the client should migrate to. Only servers can set it.
     def preferred_address : PreferredAddress?
       PreferredAddress.from(pointerof(@native.@preferred_addr)) unless @native.preferred_addr_present == 0
@@ -224,7 +242,8 @@ module Ngtcp2
     def write_early_data_context(io : IO) : Nil
       {initial_max_data, initial_max_stream_data_bidi_local, initial_max_stream_data_bidi_remote,
        initial_max_stream_data_uni, initial_max_streams_bidi, initial_max_streams_uni,
-       active_connection_id_limit, max_datagram_frame_size, @native.disable_active_migration.to_u64}.each do |value|
+       active_connection_id_limit, max_datagram_frame_size, @native.disable_active_migration.to_u64,
+       reset_stream_at? ? 1_u64 : 0_u64}.each do |value|
         io.write_bytes(value, IO::ByteFormat::BigEndian)
       end
     end

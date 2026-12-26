@@ -8,6 +8,12 @@ private def collect(received : IO::Memory) : Ngtcp2::Callbacks
   end
 end
 
+private def reliable_params : Ngtcp2::TransportParams
+  params = Fixtures.params
+  params.reset_stream_at = true
+  params
+end
+
 private def pattern(size : Int32) : Bytes
   Bytes.new(size) { |index| (index &* 7 &+ index // 251).to_u8! }
 end
@@ -92,6 +98,71 @@ describe Ngtcp2::Connection do
           pair.settle
           resets.should eq [{id, 10_u64, code}]
           closed.should eq [{code, nil}]
+        end
+      end
+    end
+
+    describe "with partial delivery" do
+      if Ngtcp2.reset_stream_at?
+        it "delivers the beginning of a stream that is reset, even if it was lost" do
+          events = [] of String
+          server = Ngtcp2::Callbacks.new
+            .on_stream_data { |_, id, data, fin| events << "data #{id} #{String.new(data)} #{fin}" }
+            .on_stream_reset { |_, id, final_size, code| events << "reset #{id} #{final_size} #{code}" }
+            .on_stream_close { |_, _, receiving| events << "close #{receiving}" }
+          Pair.open(server_callbacks: server, client_params: reliable_params, server_params: reliable_params) do |pair|
+            pair.client.remote_transport_params.try(&.reset_stream_at?).should be_true
+            pair.server.remote_transport_params.try(&.reset_stream_at?).should be_true
+            pair.drop = ->(_from_client : Bool, _data : Bytes) { true }
+            id = pair.client.open_uni_stream
+            pair.send(pair.client, id, "header and more".to_slice)
+            pair.client.shutdown_stream_write(id, 42, reliable_size: 6)
+            pair.drop = nil
+            pair.settle
+            events.should eq ["data 2 header false", "reset 2 15 42", "close 42"]
+          end
+        end
+
+        it "can take the promise back, but not extend it" do
+          received = IO::Memory.new
+          codes = [] of UInt64
+          server = collect(received).on_stream_reset { |_, _, _, code| codes << code }
+          Pair.open(server_callbacks: server, client_params: reliable_params, server_params: reliable_params) do |pair|
+            pair.drop = ->(_from_client : Bool, _data : Bytes) { true }
+            id = pair.client.open_uni_stream
+            pair.send(pair.client, id, "header and more".to_slice)
+            pair.client.shutdown_stream_write(id, 1, reliable_size: 6)
+            pair.client.shutdown_stream_write(id, 2, reliable_size: 2)
+            pair.client.shutdown_stream_write(id, 3, reliable_size: 4)
+            pair.drop = nil
+            pair.settle
+            received.to_s.should eq "he"
+            codes.should eq [1]
+          end
+        end
+
+        it "refuses to promise what was not written" do
+          Pair.open(client_params: reliable_params, server_params: reliable_params) do |pair|
+            id = pair.client.open_uni_stream
+            pair.send(pair.client, id, "four".to_slice)
+            error = expect_raises(Ngtcp2::LibraryError) { pair.client.shutdown_stream_write(id, 1, reliable_size: 5) }
+            error.code.invalid_argument?.should be_true
+          end
+        end
+      else
+        it "is not available" do
+          expect_raises(Ngtcp2::IncompatibleLibraryError, "NGTCP2_BUNDLED=1") { reliable_params }
+        end
+      end
+
+      it "needs the permission of the peer" do
+        Pair.open do |pair|
+          pair.client.remote_transport_params.try(&.reset_stream_at?).should be_false
+          id = pair.client.open_uni_stream
+          pair.send(pair.client, id, "header".to_slice)
+          error = expect_raises(Ngtcp2::LibraryError) { pair.client.shutdown_stream_write(id, 1, reliable_size: 6) }
+          error.code.invalid_state?.should be_true
+          pair.client.shutdown_stream_write(id, 1, reliable_size: 0)
         end
       end
     end
