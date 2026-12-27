@@ -1,4 +1,5 @@
 require "digest/sha256"
+require "weak_ref"
 require "./tls"
 
 module Ngtcp2
@@ -61,7 +62,7 @@ module Ngtcp2
     @main_policy : Bytes
     @host_policies = {} of String => Bytes
     @hook_policies_mutex = Sync::Mutex.new
-    @hook_policies = {} of Void* => Bytes
+    @hook_policies = {} of Void* => {WeakRef(OpenSSL::SSL::Context::Server), Bytes}
     # Makes sessions of hosts useless to other servers with the same context,
     # because they can have another idea of what clients of the host must present.
     @hosts_id : Bytes = Random::Secure.random_bytes(16)
@@ -97,12 +98,18 @@ module Ngtcp2
     private def hook_policy(context : OpenSSL::SSL::Context::Server) : Bytes
       key = context.to_unsafe.as(Void*)
       @hook_policies_mutex.synchronize do
-        if cached = @hook_policies[key]?
-          return cached
+        if (cached = @hook_policies[key]?) && cached[0].value.same?(context)
+          return cached[1]
         end
       end
       policy = TLS.trust_digest(context, include_verify_mode: true)
-      cache_hook_policy(context, policy)
+      @hook_policies_mutex.synchronize do
+        if (cached = @hook_policies[key]?) && cached[0].value.same?(context)
+          return cached[1]
+        end
+        @hook_policies.clear if @hook_policies.size >= MAX_HOOK_POLICY_CACHE && !@hook_policies.has_key?(key)
+        @hook_policies[key] = {WeakRef.new(context), policy}
+      end
       policy
     end
 
@@ -110,7 +117,7 @@ module Ngtcp2
       key = context.to_unsafe.as(Void*)
       @hook_policies_mutex.synchronize do
         @hook_policies.clear if @hook_policies.size >= MAX_HOOK_POLICY_CACHE && !@hook_policies.has_key?(key)
-        @hook_policies[key] = policy
+        @hook_policies[key] = {WeakRef.new(context), policy}
       end
     end
 
