@@ -25,8 +25,11 @@ module Ngtcp2
   # `on_server_name` hook is used instead, note that it runs twice per ClientHello
   # (once during SNI/policy selection and once inside OpenSSL's SNI callback); if
   # it returns a fresh context on each call or a context that sets `alpn_protocol=`,
-  # prepare the returned context with `#prepare`. Changing a custom verify callback
-  # policy requires rotating TLS session ticket keys so old tickets cannot resume.
+  # prepare the returned context with `#prepare`. Because trust digests are cached
+  # per context, call `#prepare` after in-place CRL or trust-store updates on a
+  # hook context, and create a new `ServerTLS` after in-place updates on the main
+  # or *hosts* contexts. Changing a custom verify callback policy requires rotating
+  # TLS session ticket keys so old tickets cannot resume.
   #
   # ```
   # main = OpenSSL::SSL::Context::Server.new
@@ -48,7 +51,8 @@ module Ngtcp2
   # matters if ticket keys outlive the server. For limits of the transport this is so
   # anyway.
   class ServerTLS < TLS
-    private CALLBACK_LOCK = Sync::Mutex.new
+    private CALLBACK_LOCK         = Sync::Mutex.new
+    private MAX_HOOK_POLICY_CACHE = 256
 
     getter? early_data : Bool
 
@@ -56,6 +60,8 @@ module Ngtcp2
     @hosts = {} of String => OpenSSL::SSL::Context::Server
     @main_policy : Bytes
     @host_policies = {} of String => Bytes
+    @hook_policies_mutex = Sync::Mutex.new
+    @hook_policies = {} of Void* => Bytes
     # Makes sessions of hosts useless to other servers with the same context,
     # because they can have another idea of what clients of the host must present.
     @hosts_id : Bytes = Random::Secure.random_bytes(16)
@@ -80,10 +86,32 @@ module Ngtcp2
 
     # Prepares *context* so that it can be returned from an
     # `OpenSSL::SSL::Context::Server#on_server_name` hook even if
-    # `alpn_protocol=` is set on it. Call this after any `alpn_protocol=`
-    # assignment on *context*.
+    # `alpn_protocol=` is set on it, and refreshes its cached trust policy
+    # digest (for example, after loading a new CRL in place). Call this after
+    # any `alpn_protocol=` assignment or trust-store update on *context*.
     def prepare(context : OpenSSL::SSL::Context::Server) : Nil
       install_callbacks(context)
+      cache_hook_policy(context, TLS.trust_digest(context, include_verify_mode: true))
+    end
+
+    private def hook_policy(context : OpenSSL::SSL::Context::Server) : Bytes
+      key = context.to_unsafe.as(Void*)
+      @hook_policies_mutex.synchronize do
+        if cached = @hook_policies[key]?
+          return cached
+        end
+      end
+      policy = TLS.trust_digest(context, include_verify_mode: true)
+      cache_hook_policy(context, policy)
+      policy
+    end
+
+    private def cache_hook_policy(context : OpenSSL::SSL::Context::Server, policy : Bytes) : Nil
+      key = context.to_unsafe.as(Void*)
+      @hook_policies_mutex.synchronize do
+        @hook_policies.clear if @hook_policies.size >= MAX_HOOK_POLICY_CACHE && !@hook_policies.has_key?(key)
+        @hook_policies[key] = policy
+      end
     end
 
     private def install_callbacks(context : OpenSSL::SSL::Context) : Nil
@@ -157,7 +185,7 @@ module Ngtcp2
         elsif name && (hooked = hook_context(name))
           install_callbacks(hooked)
           LibSSL.ssl_set_ssl_ctx(ssl, hooked)
-          digest << "hook" << TLS.trust_digest(hooked, include_verify_mode: true)
+          digest << "hook" << hook_policy(hooked)
           hooked
         else
           # Restore the main context in case an earlier ClientHello (before a
@@ -205,7 +233,7 @@ module Ngtcp2
       context = LibOpenSSLExt.get_ssl_ctx(ssl)
       callback = LibOpenSSLExt.ctx_get_verify_callback(context).as(Void*)
       if callback.null?
-        store = LibSSL.ssl_ctx_get_cert_store(context)
+        store = TLS.verify_cert_store(context)
         callback = LibOpenSSLExt.x509_store_get_verify_cb(store).as(Void*) unless store.null?
       end
       # A null pointer would keep that of the main context.

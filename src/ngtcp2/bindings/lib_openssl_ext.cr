@@ -13,6 +13,7 @@ module Ngtcp2
     CTRL_SET_TLSEXT_HOSTNAME   =     55
     CTRL_SET_SESS_CACHE_MODE   =     44
     CTRL_SET_MIN_PROTO_VERSION =    123
+    CTRL_GET_VERIFY_CERT_STORE =    137
     TLS1_3_VERSION             = 0x0304
 
     SESS_CACHE_CLIENT      = 0x0001
@@ -69,6 +70,7 @@ module Ngtcp2
 
     fun ctx_sess_set_new_cb = SSL_CTX_sess_set_new_cb(ctx : LibSSL::SSLContext, cb : NewSession)
     fun ctx_get0_param = SSL_CTX_get0_param(ctx : LibSSL::SSLContext) : LibCrypto::X509VerifyParam
+    fun ctx_get_security_level = SSL_CTX_get_security_level(ctx : LibSSL::SSLContext) : LibC::Int
 
     fun set_quic_tls_early_data_enabled = SSL_set_quic_tls_early_data_enabled(ssl : LibSSL::SSL, enabled : LibC::Int) : LibC::Int
     fun set_max_early_data = SSL_set_max_early_data(s : LibSSL::SSL, max_early_data : UInt32) : LibC::Int
@@ -111,6 +113,7 @@ module Ngtcp2
     fun x509_verify_param_get_flags = X509_VERIFY_PARAM_get_flags(param : LibCrypto::X509VerifyParam) : LibC::ULong
     fun x509_verify_param_get_depth = X509_VERIFY_PARAM_get_depth(param : LibCrypto::X509VerifyParam) : LibC::Int
     fun x509_verify_param_get_purpose = X509_VERIFY_PARAM_get_purpose(param : LibCrypto::X509VerifyParam) : LibC::Int
+    fun x509_verify_param_get_auth_level = X509_VERIFY_PARAM_get_auth_level(param : LibCrypto::X509VerifyParam) : LibC::Int
     fun x509_verify_param_set_inh_flags = X509_VERIFY_PARAM_set_inh_flags(param : LibCrypto::X509VerifyParam, flags : UInt32) : LibC::Int
     fun ctx_get_verify_callback = SSL_CTX_get_verify_callback(ctx : LibSSL::SSLContext) : VerifyCallback
     fun sk_pop = OPENSSL_sk_pop(st : Stack*) : Void*

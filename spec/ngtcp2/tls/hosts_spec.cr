@@ -10,6 +10,9 @@ private lib SpecOpenSSL
   fun d2i_x509_crl = d2i_X509_CRL(a : Ngtcp2::LibOpenSSLExt::X509CRL**, in : UInt8**, len : LibC::Long) : Ngtcp2::LibOpenSSLExt::X509CRL*
   fun x509_crl_free = X509_CRL_free(crl : Ngtcp2::LibOpenSSLExt::X509CRL*)
   fun x509_store_add_crl = X509_STORE_add_crl(xs : LibCrypto::X509_STORE, x : Ngtcp2::LibOpenSSLExt::X509CRL*) : LibC::Int
+  fun x509_store_new = X509_STORE_new : LibCrypto::X509_STORE
+  fun x509_store_free = X509_STORE_free(v : LibCrypto::X509_STORE)
+  fun x509_store_load_locations = X509_STORE_load_locations(ctx : LibCrypto::X509_STORE, file : LibC::Char*, dir : LibC::Char*) : LibC::Int
 end
 
 # A server context that requires certificates issued by *authority*.
@@ -420,6 +423,44 @@ describe Ngtcp2::ServerTLS do
 
       # Main requires a client certificate, so pinning nil -> main rejects an unauthenticated client.
       reject 116, tls
+    end
+
+    it "uses a dedicated verify cert store for callbacks and trust_digest, includes security_level, and refreshes cached hook policies in prepare" do
+      base = strict_context
+      base_digest = Ngtcp2::ServerTLS.new(base, alpn: Fixtures::ALPN).@main_policy
+
+      # Security level change changes the digest.
+      higher_level = strict_context
+      higher_level.security_level = 3
+      Ngtcp2::ServerTLS.new(higher_level, alpn: Fixtures::ALPN).@main_policy.should_not eq base_digest
+
+      # Separate verify cert store (SSL_CTRL_SET_VERIFY_CERT_STORE = 106):
+      # its callback is enforced and its contents determine the digest.
+      ctx = strict_context
+      store = SpecOpenSSL.x509_store_new
+      begin
+        SpecOpenSSL.x509_store_load_locations(store, "#{Fixtures::DIRECTORY}/ca.crt", nil).should eq 1
+        reject_all = ->(_ok : LibC::Int, _ctx : LibCrypto::X509_STORE_CTX) { 0 }
+        SpecOpenSSL.x509_store_set_verify_cb(store, reject_all.pointer.as(Ngtcp2::LibOpenSSLExt::VerifyCallback))
+        LibSSL.ssl_ctx_ctrl(ctx, 106, 1, store.as(Void*)).should eq 1
+      ensure
+        SpecOpenSSL.x509_store_free(store)
+      end
+      tls = Ngtcp2::ServerTLS.new(ctx, alpn: Fixtures::ALPN)
+      pair = Pair.new(server_tls: tls, client_tls: client_with_certificate)
+      expect_raises(Ngtcp2::CryptoError) { pair.handshake }.alert.should eq 80
+      pair.destroy
+
+      # Hook policy caching and refresh via ServerTLS#prepare.
+      hook_ctx = strict_context
+      main = Fixtures.server_context
+      main.on_server_name { |name| hook_ctx if name == "server.example" }
+      hook_tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
+      hook_tls.prepare(hook_ctx)
+      before = hook_tls.@hook_policies[hook_ctx.to_unsafe.as(Void*)]
+      hook_ctx.security_level = 3
+      hook_tls.prepare(hook_ctx)
+      hook_tls.@hook_policies[hook_ctx.to_unsafe.as(Void*)].should_not eq before
     end
   end
 
