@@ -463,24 +463,21 @@ describe Ngtcp2::ServerTLS do
       hook_tls.@hook_policies[hook_ctx.to_unsafe.as(Void*)][1].should_not eq before
     end
 
-    it "does not reuse a cached hook policy when a freed SSL_CTX* address is reused by a new context" do
-      current = Fixtures.server_context
+    it "ignores a cached hook policy that belongs to another context at the same address" do
+      old = strict_context(authority: "ca")
+      current = old
       main = Fixtures.server_context
       main.on_server_name { |name| current if name == "server.example" }
       tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
 
-      # Issue a ticket from a lax context, then replace it repeatedly across GC cycles
-      # with strict contexts so OpenSSL can reuse the freed SSL_CTX* address.
       tickets = [] of Ngtcp2::SessionTicket
       callbacks = Ngtcp2::Callbacks.new.on_session_ticket { |_, ticket| tickets << ticket }
-      Pair.open(callbacks, server_tls: tls) { }
-      lax_ticket = tickets.last
+      Pair.open(callbacks, server_tls: tls, client_tls: client_with_certificate) { }
 
-      20.times do
-        current = strict_context
-        GC.collect
-        reject 116, tls, ticket: lax_ticket
-      end
+      current = strict_context(authority: "server")
+      # As if the SSL_CTX* of *old* had been freed and given to *current*.
+      tls.@hook_policies[current.to_unsafe.as(Void*)] = tls.@hook_policies[old.to_unsafe.as(Void*)]
+      reject 48, tls, client_tls: client_with_certificate, ticket: tickets.last
     end
   end
 
