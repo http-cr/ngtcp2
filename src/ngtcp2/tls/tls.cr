@@ -41,11 +41,15 @@ module Ngtcp2
       ascii if ascii.each_char.all? { |char| char.ascii_alphanumeric? || char.in?('-', '.', '_') }
     end
 
-    # Hashes the authorities and verification settings of *context*. What OpenSSL
-    # looks up later in a directory of certificates cannot be part of it.
+    # Hashes the authorities, CRLs, and verification settings of *context*. What
+    # OpenSSL looks up later in a directory of certificates cannot be part of it,
+    # nor can changes to a custom verify callback (rotate ticket keys when a
+    # callback policy tightens).
     protected def self.trust_digest(context : OpenSSL::SSL::Context, *, include_verify_mode : Bool = false) : Bytes
       fingerprints = [] of Bytes
+      crl_fingerprints = [] of Bytes
       store = LibSSL.ssl_ctx_get_cert_store(context)
+      store_param = Pointer(Void).null.as(LibCrypto::X509VerifyParam)
       unless store.null?
         certificates = LibOpenSSLExt.x509_store_get1_all_certs(store).as(LibOpenSSLExt::Stack*)
         TLS.openssl_error("Reading the certificate authorities failed") if certificates.null?
@@ -54,14 +58,46 @@ module Ngtcp2
           LibCrypto.x509_free(certificate)
         end
         LibCrypto.sk_free(certificates)
+
+        objects = LibOpenSSLExt.x509_store_get1_objects(store).as(LibOpenSSLExt::Stack*)
+        TLS.openssl_error("Reading the certificate store objects failed") if objects.null?
+        until (object = LibOpenSSLExt.sk_pop(objects).as(LibOpenSSLExt::X509Object*)).null?
+          begin
+            crl = LibOpenSSLExt.x509_object_get0_crl(object)
+            unless crl.null?
+              size = LibOpenSSLExt.i2d_x509_crl(crl, nil)
+              TLS.openssl_error("Encoding a CRL failed") if size < 0
+              der = Bytes.new(size)
+              pointer = der.to_unsafe
+              TLS.openssl_error("Encoding a CRL failed") if LibOpenSSLExt.i2d_x509_crl(crl, pointerof(pointer)) < 0
+              crl_fingerprints << Digest::SHA256.digest(der)
+            end
+          ensure
+            LibOpenSSLExt.x509_object_free(object)
+          end
+        end
+        LibCrypto.sk_free(objects)
+        store_param = LibOpenSSLExt.x509_store_get0_param(store)
       end
 
       param = LibOpenSSLExt.ctx_get0_param(context)
       digest = Digest::SHA256.new
       digest << "#{LibSSL.ssl_ctx_get_verify_mode(context).value} " if include_verify_mode
-      digest << "#{LibOpenSSLExt.x509_verify_param_get_flags(param)} #{LibOpenSSLExt.x509_verify_param_get_depth(param)}"
+      hash_verify_param(digest, param)
+      digest << "|"
+      hash_verify_param(digest, store_param) unless store_param.null?
+      digest << "\0"
       fingerprints.sort!.each { |fingerprint| digest << fingerprint }
+      digest << "\0"
+      crl_fingerprints.sort!.each { |fingerprint| digest << fingerprint }
       digest.final
+    end
+
+    private def self.hash_verify_param(digest : Digest::SHA256, param : LibCrypto::X509VerifyParam) : Nil
+      flags = LibOpenSSLExt.x509_verify_param_get_flags(param)
+      depth = LibOpenSSLExt.x509_verify_param_get_depth(param)
+      purpose = LibOpenSSLExt.x509_verify_param_get_purpose(param)
+      digest << "#{flags} #{depth} #{purpose}"
     end
 
     # Raises for the reasons OpenSSL left in the error queue of this thread.

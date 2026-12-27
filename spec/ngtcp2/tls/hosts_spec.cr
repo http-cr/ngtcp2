@@ -5,6 +5,11 @@ private REQUIRE = PEER | OpenSSL::SSL::VerifyMode::FAIL_IF_NO_PEER_CERT
 
 private lib SpecOpenSSL
   fun x509_verify_param_set_depth = X509_VERIFY_PARAM_set_depth(param : LibCrypto::X509VerifyParam, depth : LibC::Int)
+  fun x509_verify_param_set_purpose = X509_VERIFY_PARAM_set_purpose(param : LibCrypto::X509VerifyParam, purpose : LibC::Int) : LibC::Int
+  fun x509_store_set_verify_cb = X509_STORE_set_verify_cb(ctx : LibCrypto::X509_STORE, verify_cb : Ngtcp2::LibOpenSSLExt::VerifyCallback)
+  fun d2i_x509_crl = d2i_X509_CRL(a : Ngtcp2::LibOpenSSLExt::X509CRL**, in : UInt8**, len : LibC::Long) : Ngtcp2::LibOpenSSLExt::X509CRL*
+  fun x509_crl_free = X509_CRL_free(crl : Ngtcp2::LibOpenSSLExt::X509CRL*)
+  fun x509_store_add_crl = X509_STORE_add_crl(xs : LibCrypto::X509_STORE, x : Ngtcp2::LibOpenSSLExt::X509CRL*) : LibC::Int
 end
 
 # A server context that requires certificates issued by *authority*.
@@ -360,6 +365,61 @@ describe Ngtcp2::ServerTLS do
         pair.client.alpn.should eq Fixtures::ALPN.first
         pair.server.peer_certificate.should_not(be_nil).der.should eq Fixtures.der("client")
       end
+    end
+
+    it "includes CRLs, store flags, and verify purpose in trust_digest so tickets cannot bypass updates" do
+      base = strict_context
+      base_digest = Ngtcp2::ServerTLS.new(base, alpn: Fixtures::ALPN).@main_policy
+
+      with_store_flag = strict_context
+      store_param = Ngtcp2::LibOpenSSLExt.x509_store_get0_param(LibSSL.ssl_ctx_get_cert_store(with_store_flag))
+      LibCrypto.x509_verify_param_set_flags(store_param, LibCrypto::X509VerifyFlags.new(0x4_u64)) # X509_V_FLAG_CRL_CHECK
+      Ngtcp2::ServerTLS.new(with_store_flag, alpn: Fixtures::ALPN).@main_policy.should_not eq base_digest
+
+      with_purpose = strict_context
+      SpecOpenSSL.x509_verify_param_set_purpose(Ngtcp2::LibOpenSSLExt.ctx_get0_param(with_purpose), 4).should eq 1
+      Ngtcp2::ServerTLS.new(with_purpose, alpn: Fixtures::ALPN).@main_policy.should_not eq base_digest
+
+      with_crl = strict_context
+      crl_der = "308196303e300a06082a8648ce3d04030230123110300e06035504030c07746573742d6361170d3236313232373031343030375a170d3236313232383031343030375a300a06082a8648ce3d0403020348003045022100901178af18b5ecd4b4ffc2cfc3de62643795f93f2b741c9d489de4a86fd479e8022018c35980876e0dca830b3d9c6c96e0c2fa7304bfe33aa85289e157a1d3ae6a8b".hexbytes
+      ptr = crl_der.to_unsafe
+      crl = SpecOpenSSL.d2i_x509_crl(nil, pointerof(ptr), crl_der.size)
+      crl.null?.should be_false
+      begin
+        SpecOpenSSL.x509_store_add_crl(LibSSL.ssl_ctx_get_cert_store(with_crl), crl).should eq 1
+      ensure
+        SpecOpenSSL.x509_crl_free(crl)
+      end
+      Ngtcp2::ServerTLS.new(with_crl, alpn: Fixtures::ALPN).@main_policy.should_not eq base_digest
+    end
+
+    it "preserves a store-level verify callback on contexts without a context-level callback" do
+      ctx = strict_context
+      reject_all = ->(_ok : LibC::Int, _ctx : LibCrypto::X509_STORE_CTX) { 0 }
+      SpecOpenSSL.x509_store_set_verify_cb(
+        LibSSL.ssl_ctx_get_cert_store(ctx),
+        reject_all.pointer.as(Ngtcp2::LibOpenSSLExt::VerifyCallback),
+      )
+      tls = Ngtcp2::ServerTLS.new(ctx, alpn: Fixtures::ALPN)
+
+      pair = Pair.new(server_tls: tls, client_tls: client_with_certificate)
+      expect_raises(Ngtcp2::CryptoError) { pair.handshake }.alert.should eq 80
+      pair.destroy
+    end
+
+    it "pins main context when on_server_name returns nil on the first call and another context on the second" do
+      main = strict_context
+      other = Fixtures.server_context
+      calls = 0
+      main.on_server_name do |_|
+        calls += 1
+        calls == 1 ? nil : other
+      end
+      tls = Ngtcp2::ServerTLS.new(main, alpn: Fixtures::ALPN)
+      tls.prepare(other)
+
+      # Main requires a client certificate, so pinning nil -> main rejects an unauthenticated client.
+      reject 116, tls
     end
   end
 

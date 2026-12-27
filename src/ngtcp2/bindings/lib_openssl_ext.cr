@@ -52,6 +52,9 @@ module Ngtcp2
     type PKey = Void
     type ASN1Time = Void
     type CertificateStack = Void
+    type ObjectStack = Void
+    type X509Object = Void
+    type X509CRL = Void
     type Stack = Void
     type ExNew = Void
     type ExDup = Void
@@ -99,8 +102,15 @@ module Ngtcp2
     fun x509_store_ctx_get0_cert = X509_STORE_CTX_get0_cert(ctx : LibCrypto::X509_STORE_CTX) : LibCrypto::X509
     fun x509_store_ctx_set_error = X509_STORE_CTX_set_error(ctx : LibCrypto::X509_STORE_CTX, error : LibC::Int)
     fun x509_store_get1_all_certs = X509_STORE_get1_all_certs(xs : LibCrypto::X509_STORE) : CertificateStack*
+    fun x509_store_get1_objects = X509_STORE_get1_objects(xs : LibCrypto::X509_STORE) : ObjectStack*
+    fun x509_object_get0_crl = X509_OBJECT_get0_X509_CRL(a : X509Object*) : X509CRL*
+    fun x509_object_free = X509_OBJECT_free(a : X509Object*)
+    fun i2d_x509_crl = i2d_X509_CRL(a : X509CRL*, out : UInt8**) : LibC::Int
+    fun x509_store_get0_param = X509_STORE_get0_param(xs : LibCrypto::X509_STORE) : LibCrypto::X509VerifyParam
+    fun x509_store_get_verify_cb = X509_STORE_get_verify_cb(xs : LibCrypto::X509_STORE) : VerifyCallback
     fun x509_verify_param_get_flags = X509_VERIFY_PARAM_get_flags(param : LibCrypto::X509VerifyParam) : LibC::ULong
     fun x509_verify_param_get_depth = X509_VERIFY_PARAM_get_depth(param : LibCrypto::X509VerifyParam) : LibC::Int
+    fun x509_verify_param_get_purpose = X509_VERIFY_PARAM_get_purpose(param : LibCrypto::X509VerifyParam) : LibC::Int
     fun x509_verify_param_set_inh_flags = X509_VERIFY_PARAM_set_inh_flags(param : LibCrypto::X509VerifyParam, flags : UInt32) : LibC::Int
     fun ctx_get_verify_callback = SSL_CTX_get_verify_callback(ctx : LibSSL::SSLContext) : VerifyCallback
     fun sk_pop = OPENSSL_sk_pop(st : Stack*) : Void*

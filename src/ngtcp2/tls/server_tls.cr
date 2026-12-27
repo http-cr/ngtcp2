@@ -22,8 +22,11 @@ module Ngtcp2
   # its verify mode with its authorities, not those of the main context. A session
   # can only be resumed with the name it was made for. *hosts* cannot be combined
   # with `OpenSSL::SSL::Context::Server#on_server_name` on the main context. If an
-  # `on_server_name` hook is used instead and returns a context that also sets
-  # `alpn_protocol=`, prepare it first with `#prepare`.
+  # `on_server_name` hook is used instead, note that it runs twice per ClientHello
+  # (once during SNI/policy selection and once inside OpenSSL's SNI callback); if
+  # it returns a fresh context on each call or a context that sets `alpn_protocol=`,
+  # prepare the returned context with `#prepare`. Changing a custom verify callback
+  # policy requires rotating TLS session ticket keys so old tickets cannot resume.
   #
   # ```
   # main = OpenSSL::SSL::Context::Server.new
@@ -140,31 +143,35 @@ module Ngtcp2
     # are out of date. OpenSSL does not verify the client again when resuming, so
     # the name is another part: a client could take a session of a host that does
     # not verify clients to one that does.
-    def choose_host(ssl : LibSSL::SSL, name : String?, session_context : Bytes) : OpenSSL::SSL::Context::Server?
+    def choose_host(ssl : LibSSL::SSL, name : String?, session_context : Bytes) : OpenSSL::SSL::Context::Server
       digest = Digest::SHA256.new
       digest << session_context << (name ? "\1#{name}\0" : "\0")
       matched = name ? host_context(name) : nil
-      if matched
-        key, host = matched
-        install_callbacks(host)
-        LibSSL.ssl_set_ssl_ctx(ssl, host)
-        digest << @hosts_id << @host_policies[key]
-      elsif name && (hooked = hook_context(name))
-        install_callbacks(hooked)
-        LibSSL.ssl_set_ssl_ctx(ssl, hooked)
-        digest << "hook" << TLS.trust_digest(hooked, include_verify_mode: true)
-      else
-        # Restore the main context in case an earlier ClientHello (before a
-        # HelloRetryRequest) switched to a host context.
-        LibSSL.ssl_set_ssl_ctx(ssl, @context)
-        digest << @main_policy
-      end
+      chosen =
+        if matched
+          key, host = matched
+          install_callbacks(host)
+          LibSSL.ssl_set_ssl_ctx(ssl, host)
+          digest << @hosts_id << @host_policies[key]
+          host
+        elsif name && (hooked = hook_context(name))
+          install_callbacks(hooked)
+          LibSSL.ssl_set_ssl_ctx(ssl, hooked)
+          digest << "hook" << TLS.trust_digest(hooked, include_verify_mode: true)
+          hooked
+        else
+          # Restore the main context in case an earlier ClientHello (before a
+          # HelloRetryRequest) switched to a host context.
+          LibSSL.ssl_set_ssl_ctx(ssl, @context)
+          digest << @main_policy
+          @context.as(OpenSSL::SSL::Context::Server)
+        end
       adopt_context(ssl)
       id = digest.final
       unless LibOpenSSLExt.set_session_id_context(ssl, id, id.size) == 1
         TLS.openssl_error("Setting the session ID context failed")
       end
-      matched.try(&.[1]) || hooked
+      chosen
     end
 
     # What `on_server_name` of the main context chooses, so that its policy is part
@@ -197,6 +204,10 @@ module Ngtcp2
     def adopt_context(ssl : LibSSL::SSL) : Nil
       context = LibOpenSSLExt.get_ssl_ctx(ssl)
       callback = LibOpenSSLExt.ctx_get_verify_callback(context).as(Void*)
+      if callback.null?
+        store = LibSSL.ssl_ctx_get_cert_store(context)
+        callback = LibOpenSSLExt.x509_store_get_verify_cb(store).as(Void*) unless store.null?
+      end
       # A null pointer would keep that of the main context.
       callback = ->(ok : LibC::Int, _ctx : LibCrypto::X509_STORE_CTX) { ok }.pointer if callback.null?
       LibOpenSSLExt.set_verify(ssl, LibSSL.ssl_ctx_get_verify_mode(context), callback.as(LibOpenSSLExt::VerifyCallback))
