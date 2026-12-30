@@ -51,7 +51,7 @@ module Ngtcp2
 
     type Session = Void
     type PKey = Void
-    type ASN1Time = Void
+    alias ASN1Time = Void
     type CertificateStack = Void
     type ObjectStack = Void
     type X509Object = Void
