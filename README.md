@@ -37,8 +37,8 @@ compiler. It picks one of these, in this order:
 | OpenSSL of the system | ngtcp2 of the system | Result |
 |---|---|---|
 | 3.5 or later | 1.26 or later, for the same OpenSSL | uses both |
-| 3.5 or later | missing or unsuitable | builds ngtcp2 (needs CMake and patch) |
-| older | any | builds OpenSSL and ngtcp2 (needs CMake, patch, Perl and make; takes minutes) |
+| 3.5 or later | missing or unsuitable | builds ngtcp2 (needs curl, CMake and patch) |
+| older | any | builds OpenSSL and ngtcp2 (needs curl, CMake, patch, Perl and make; takes minutes) |
 
 Sources are downloaded from the projects' releases on GitHub, and their SHA-256
 checksums are verified. Libraries are built in the `ext` directory of the shard,

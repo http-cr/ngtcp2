@@ -57,7 +57,7 @@ jobs:
             env: OPENSSL_BUNDLED=1
             expect: NGTCP2=bundled OPENSSL=bundled
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         with:
           crystal: ${{ matrix.crystal }}
@@ -74,7 +74,7 @@ jobs:
           echo "PKG_CONFIG_PATH=$(brew --prefix "$openssl")/lib/pkgconfig" >> "$GITHUB_ENV"
       - run: shards install
       - name: Cache the libraries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ext
           key: ext-${{ matrix.os }}-${{ matrix.env }}-${{ hashFiles('scripts/build-ngtcp2.sh', 'patches/*') }}
@@ -113,7 +113,7 @@ jobs:
           bin/soak 400 1
           bin/soak 1000 4
       - run: bin/benchmark
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Test against aioquic
@@ -128,7 +128,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
       - run: |
           sudo apt-get update
@@ -140,7 +140,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
       - run: crystal tool format --check src spec tools
       - name: Check the shell scripts
